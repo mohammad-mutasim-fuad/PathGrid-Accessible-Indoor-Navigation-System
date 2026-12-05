@@ -17,9 +17,11 @@ import {
   Footprints,
   QrCode,
   Route,
+  Share2,
   Undo2,
 } from 'lucide-react';
 import { formatDistance, groupLocationsByFloor, parseQrParams } from '../services/routeUtils';
+import PlaceSearch from './PlaceSearch';
 
 const MANEUVER_ICONS = {
   depart: Navigation,
@@ -166,6 +168,8 @@ function DirectionsList({ steps, onStepSelect }) {
  * @param {string} [props.routeError] - user-facing failure message
  * @param {(step: object) => void} [props.onStepSelect]
  * @param {string|null} [props.qrStartNodeId] - resolved QR start id (defaults to the URL's ?start=)
+ * @param {{ id: string, label: string, onSelect: () => void }[]} [props.quickActions] - e.g. "Nearest restroom"
+ * @param {string|null} [props.shareUrl] - link to the chosen destination, for "Share directions"
  */
 export default function RoomSelector({
   locations,
@@ -182,6 +186,8 @@ export default function RoomSelector({
   routeError = '',
   onStepSelect,
   qrStartNodeId,
+  quickActions = [],
+  shareUrl = null,
 }) {
   const [searchParams] = useSearchParams();
   const [isExpanded, setIsExpanded] = useState(true);
@@ -215,6 +221,28 @@ export default function RoomSelector({
       setIsExpanded(true);
     }
   }, [route]);
+
+  const [shareStatus, setShareStatus] = useState('');
+  useEffect(() => setShareStatus(''), [shareUrl]);
+  const targetLocation = locations.find((location) => location.id === targetNodeId) ?? null;
+
+  const share = async () => {
+    const title = `Directions to ${targetLocation?.label ?? targetLocation?.name ?? 'this place'}`;
+    if (typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title, url: shareUrl });
+        return;
+      } catch (error) {
+        if (error?.name === 'AbortError') return; // the visitor closed the share sheet
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setShareStatus('Link copied. Anyone who opens it gets directions to this place.');
+    } catch {
+      setShareStatus(`Copy this link: ${shareUrl}`);
+    }
+  };
 
   const canFindRoute = Boolean(startNodeId && targetNodeId && startNodeId !== targetNodeId);
   const sameLocation = Boolean(startNodeId && startNodeId === targetNodeId);
@@ -259,6 +287,26 @@ export default function RoomSelector({
             {qrNotice}
           </p>
         )}
+
+        <div className="mb-3">
+          <PlaceSearch locations={locations} onSelect={onTargetChange} />
+          {quickActions.length > 0 && (
+            <div role="group" aria-label="Quick destinations" className="mt-2 flex flex-wrap gap-2">
+              {quickActions.map((action) => (
+                <button
+                  key={action.id}
+                  type="button"
+                  onClick={action.onSelect}
+                  disabled={!startNodeId}
+                  title={startNodeId ? undefined : 'Choose your start point first'}
+                  className="min-h-10 rounded-full border-2 border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-100 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {action.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
 
         <div className="flex items-end gap-2">
           <div className="flex flex-1 flex-col gap-3">
@@ -312,6 +360,20 @@ export default function RoomSelector({
           <Route aria-hidden="true" className="h-5 w-5" />
           Find Route
         </button>
+
+        {shareUrl && targetLocation && (
+          <div className="mt-2">
+            <button
+              type="button"
+              onClick={share}
+              className="flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border-2 border-slate-300 bg-white text-sm font-semibold text-slate-800 hover:bg-slate-100 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+            >
+              <Share2 aria-hidden="true" className="h-4 w-4" />
+              {`Share directions to ${targetLocation.label ?? targetLocation.name}`}
+            </button>
+            {shareStatus && <p role="status" className="mt-1 break-all text-sm text-slate-700">{shareStatus}</p>}
+          </div>
+        )}
 
         {routeError && (
           <p role="alert" className="mt-3 flex items-start gap-2 rounded-xl border-2 border-red-700 bg-red-50 px-3 py-2 text-sm font-medium text-red-900">

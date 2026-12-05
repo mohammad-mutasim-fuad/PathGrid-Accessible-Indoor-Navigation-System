@@ -1,4 +1,5 @@
 import {
+  buildMapUrl,
   describeRouteFailure,
   formatDistance,
   getCanvasSize,
@@ -20,7 +21,7 @@ const n = (id, floor, extra = {}) => ({ id, floor, x: 0, y: 0, type: 'corridor',
 describe('parseQrParams', () => {
   test('reads building, floor and start', () => {
     expect(parseQrParams('?building=ENG_MAIN&floor=2&start=N201')).toEqual({
-      buildingId: 'ENG_MAIN', floor: 2, startNodeId: 'N201',
+      buildingId: 'ENG_MAIN', floor: 2, startNodeId: 'N201', targetNodeId: null,
     });
   });
 
@@ -30,7 +31,7 @@ describe('parseQrParams', () => {
 
   test('returns nulls for missing or invalid values', () => {
     expect(parseQrParams('?floor=abc&start=%20')).toEqual({
-      buildingId: null, floor: null, startNodeId: null,
+      buildingId: null, floor: null, startNodeId: null, targetNodeId: null,
     });
     expect(parseQrParams(undefined).startNodeId).toBeNull();
   });
@@ -219,5 +220,30 @@ describe('campus levels', () => {
       ['Eng · Floor 2', ['Lab']],
       ['Library · Floor 1', ['Reading Room']],
     ]);
+  });
+});
+
+describe('destination links', () => {
+  test('`to` (or `destination`) names the destination', () => {
+    expect(parseQrParams('?building=LIB&to=LIB_R1').targetNodeId).toBe('LIB_R1');
+    expect(parseQrParams('?destination=R7').targetNodeId).toBe('R7');
+  });
+
+  test('buildMapUrl adds only the given parts', () => {
+    expect(buildMapUrl({ origin: 'https://x.app', buildingId: 'LIB', to: 'LIB_R1' })).toBe('https://x.app/?building=LIB&to=LIB_R1');
+    expect(buildMapUrl({
+      origin: 'https://x.app', basePath: '/pg/', buildingId: 'E', floor: 2, start: 'S', to: 'T',
+    })).toBe('https://x.app/pg/?building=E&floor=2&start=S&to=T');
+    expect(() => buildMapUrl({ origin: '', buildingId: 'E' })).toThrow(TypeError);
+    expect(() => buildMapUrl({ origin: 'https://x.app' })).toThrow(TypeError);
+  });
+
+  test('locations carry search fields', () => {
+    const [location] = getSelectableLocations({
+      nodes: [n('R', 1, {
+        name: 'Lab', type: 'room', category: 'lab', department: 'Chemistry', keywords: ['Dr. Rahman'],
+      })],
+    });
+    expect(location).toMatchObject({ categoryLabel: 'Laboratory', department: 'Chemistry', keywords: ['Dr. Rahman'] });
   });
 });

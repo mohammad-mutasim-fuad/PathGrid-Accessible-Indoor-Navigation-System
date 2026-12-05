@@ -6,13 +6,14 @@ import MapCanvas from '../components/MapCanvas';
 import FloorPicker from '../components/FloorPicker';
 import BuildingPicker from '../components/BuildingPicker';
 import RoomSelector from '../components/RoomSelector';
-import { findShortestPath } from '../services/aStarEngine';
+import { findNearest, findShortestPath } from '../services/aStarEngine';
 import {
   getFloorPlan, listBuildings, loadBuildingGraph, loadCampusForBuilding, subscribeToMapUpdates,
 } from '../services/dbService';
 import { campusNodeId, createCampusSite } from '../services/campusGraph';
 import useFloorPlanSource from '../hooks/useFloorPlanSource';
 import {
+  buildMapUrl,
   describeRouteFailure,
   getCanvasSize,
   getFloorGraph,
@@ -27,6 +28,15 @@ import {
 } from '../services/routeUtils';
 
 const TOAST_DURATION_MS = 6000;
+
+/** App base path (CRA PUBLIC_URL may be empty, a path or an absolute URL). */
+const basePath = () => new URL(process.env.PUBLIC_URL || '/', window.location.origin).pathname;
+
+/** "Nearest …" shortcuts: node types they look for, and how to name them. */
+const NEAREST = [
+  { id: 'restroom', label: 'Nearest restroom', types: ['restroom'], noun: 'restroom' },
+  { id: 'exit', label: 'Nearest exit', types: ['entrance'], noun: 'exit' },
+];
 
 const resolveBuildingId = async (requestedId) => {
   if (requestedId) return requestedId;
@@ -74,6 +84,9 @@ export default function NavigationPage() {
   const [reloadKey, setReloadKey] = useState(0);
 
   const facilityUpdateRef = useRef(false);
+  // Destination links (?to=): applied once; route automatically when a start is known.
+  const appliedLinkTargetRef = useRef(false);
+  const autoRouteRef = useRef(false);
   const lastSignatureRef = useRef('');
 
   /* ---------------------------- data loading ---------------------------- */
@@ -144,6 +157,10 @@ export default function NavigationPage() {
     if (!qr.startNodeId) return null;
     return campusMode ? campusNodeId(qr.buildingId ?? homeBuildingId, qr.startNodeId) : qr.startNodeId;
   }, [qr.startNodeId, qr.buildingId, campusMode, homeBuildingId]);
+  const linkTargetId = useMemo(() => {
+    if (!qr.targetNodeId) return null;
+    return campusMode ? campusNodeId(qr.buildingId ?? homeBuildingId, qr.targetNodeId) : qr.targetNodeId;
+  }, [qr.targetNodeId, qr.buildingId, campusMode, homeBuildingId]);
   // A QR code may name a non-room start (elevator, stairs); keep it selectable.
   const locations = useMemo(
     () => withQrStartLocation(getSelectableLocations(graph), graph, qrStartId),
@@ -239,6 +256,37 @@ export default function NavigationPage() {
     return () => clearTimeout(timer);
   }, [toast]);
 
+  // Destination link (?to=): pick the destination once the places are known.
+  useEffect(() => {
+    if (appliedLinkTargetRef.current || !linkTargetId || locations.length === 0) return;
+    appliedLinkTargetRef.current = true;
+    if (nodeById.has(linkTargetId)) {
+      setTargetNodeId(linkTargetId);
+      autoRouteRef.current = true;
+    } else {
+      setToast('The destination in this link was not found. Please choose one.');
+    }
+  }, [linkTargetId, locations, nodeById]);
+
+  // With a destination from a link and a start (e.g. from a QR code), show the route straight away.
+  useEffect(() => {
+    if (!autoRouteRef.current || !startNodeId || !targetNodeId || startNodeId === targetNodeId) return;
+    autoRouteRef.current = false;
+    setRouteRequest({ start: startNodeId, target: targetNodeId, wheelchair: isWheelchairMode });
+  }, [startNodeId, targetNodeId, isWheelchairMode]);
+
+  // Link that opens the map with the chosen destination ("Share directions").
+  const shareUrl = useMemo(() => {
+    const node = targetNodeId ? nodeById.get(targetNodeId) : null;
+    if (!node) return null;
+    return buildMapUrl({
+      origin: window.location.origin,
+      basePath: basePath(),
+      buildingId: node.building_id ?? homeBuildingId,
+      to: node.local_id ?? node.id,
+    });
+  }, [targetNodeId, nodeById, homeBuildingId]);
+
   /* ------------------------------ handlers ------------------------------ */
 
   /** Shows the floor (and, on a campus, the building) a node is on. */
@@ -277,6 +325,23 @@ export default function NavigationPage() {
     setIsWheelchairMode(value);
     setRouteRequest((current) => (current ? { ...current, wheelchair: value } : current));
   }, []);
+
+  const quickActions = useMemo(() => NEAREST.map((kind) => ({
+    id: kind.id,
+    label: kind.label,
+    onSelect: () => {
+      const candidates = (graph?.nodes ?? [])
+        .filter((node) => kind.types.includes(node.type) && node.hidden !== true)
+        .map((node) => node.id);
+      const nearest = findNearest(graph, startNodeId, candidates, isWheelchairMode);
+      if (!nearest) {
+        setToast(`No ${kind.noun} can be reached${isWheelchairMode ? ' step-free' : ''} from here.`);
+        return;
+      }
+      setTargetNodeId(nearest.targetNodeId);
+      setRouteRequest({ start: startNodeId, target: nearest.targetNodeId, wheelchair: isWheelchairMode });
+    },
+  })), [graph, startNodeId, isWheelchairMode]);
 
   const handleStepSelect = useCallback((step) => {
     focusNodeFloor(step.maneuver === 'change-floor' ? step.toNodeId : step.fromNodeId);
@@ -339,6 +404,8 @@ export default function NavigationPage() {
           <>
             <RoomSelector
               qrStartNodeId={qrStartId}
+              quickActions={quickActions}
+              shareUrl={shareUrl}
               locations={locations}
               startNodeId={startNodeId}
               targetNodeId={targetNodeId}

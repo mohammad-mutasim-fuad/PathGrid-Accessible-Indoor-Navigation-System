@@ -369,4 +369,21 @@ export const findShortestPath = (
   return notFound('No route exists between the selected locations.');
 };
 
+/**
+ * The closest of several candidate targets by actual route length (e.g. the
+ * nearest restroom), or null when none is reachable. Runs one search per
+ * candidate, which is fine for the handful of restrooms/exits on a site.
+ *
+ * @returns {null | (ReturnType<typeof findShortestPath> & { targetNodeId: string })}
+ */
+export const findNearest = (graphData, startNodeId, candidateIds, isWheelchairModeActive = false) => {
+  let best = null;
+  (candidateIds ?? []).forEach((targetNodeId) => {
+    if (targetNodeId === startNodeId) return;
+    const result = findShortestPath(graphData, startNodeId, targetNodeId, isWheelchairModeActive);
+    if (result.found && (!best || result.totalDistance < best.totalDistance)) best = { ...result, targetNodeId };
+  });
+  return best;
+};
+
 export default findShortestPath;

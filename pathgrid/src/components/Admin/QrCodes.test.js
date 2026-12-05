@@ -161,3 +161,14 @@ test('demo mode explains that the public map uses the live database', () => {
   renderWith({ mode: 'demo' });
   expect(screen.getByText(/Demo mode: the public map shows the live database/)).toBeInTheDocument();
 });
+
+test('"Directions to" codes use ?to= and only list places visitors can choose', () => {
+  renderWith();
+  userEvent.click(screen.getByRole('radio', { name: 'Directions to' }));
+  expect(screen.getByLabelText('Destination')).toBeInTheDocument();
+  expect(screen.queryByRole('option', { name: /Elevator/ })).not.toBeInTheDocument();
+  expect(linkInput()).toHaveValue('http://localhost/?building=ENG_MAIN&floor=1&to=N100');
+  expect(screen.getByRole('img', { name: 'QR code with directions to Main Entrance (West) on Floor 1' })).toBeInTheDocument();
+  userEvent.click(screen.getByRole('radio', { name: 'You are here' }));
+  expect(linkInput()).toHaveValue('http://localhost/?building=ENG_MAIN&floor=1&start=N100');
+});

@@ -1,4 +1,4 @@
-import { findShortestPath, filterGraph } from './aStarEngine';
+import { findShortestPath, filterGraph, findNearest } from './aStarEngine';
 
 /**
  * Two-floor fixture.
@@ -255,5 +255,32 @@ describe('findShortestPath – turn-by-turn directions', () => {
     ]);
     expect(directions[2].instruction).toBe('Take Elevator 1 to floor 2');
     expect(directions[3].instruction).toBe('Head toward Lab 201');
+  });
+});
+
+describe('findNearest', () => {
+  const graph = {
+    nodes: [
+      { id: 'S', x: 0, y: 0, type: 'corridor' },
+      { id: 'WC_NEAR_BY_AIR', x: 1, y: 0, type: 'restroom' },
+      { id: 'WC_FAR', x: 50, y: 0, type: 'restroom' },
+      { id: 'WC_STAIRS', x: 2, y: 0, type: 'restroom' },
+    ],
+    edges: [
+      { source: 'S', target: 'WC_NEAR_BY_AIR', weight: 100 }, // close on the map, long walk
+      { source: 'S', target: 'WC_FAR', weight: 20 },
+      { source: 'S', target: 'WC_STAIRS', weight: 5, type: 'stairs', is_accessible: false },
+    ],
+  };
+
+  test('picks the closest by route length, not by straight line', () => {
+    expect(findNearest(graph, 'S', ['WC_NEAR_BY_AIR', 'WC_FAR']).targetNodeId).toBe('WC_FAR');
+  });
+
+  test('respects wheelchair mode and returns null when nothing is reachable', () => {
+    expect(findNearest(graph, 'S', ['WC_STAIRS', 'WC_FAR']).targetNodeId).toBe('WC_STAIRS');
+    expect(findNearest(graph, 'S', ['WC_STAIRS', 'WC_FAR'], true).targetNodeId).toBe('WC_FAR');
+    expect(findNearest(graph, 'S', ['WC_STAIRS'], true)).toBeNull();
+    expect(findNearest(graph, 'S', ['S'])).toBeNull();
   });
 });

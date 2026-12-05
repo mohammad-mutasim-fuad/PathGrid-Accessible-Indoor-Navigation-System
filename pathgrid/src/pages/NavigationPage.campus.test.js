@@ -119,3 +119,10 @@ test('every campus building is watched for live map updates', async () => {
   await waitForPlanner();
   expect(subscribeToMapUpdates.mock.calls.map(([id]) => id).sort()).toEqual(['ENG_MAIN', 'LIB']);
 });
+
+test('a destination link names a place inside a campus building', async () => {
+  renderAt('/?building=LIB&to=LIB_R1');
+  const { destination } = await waitForPlanner();
+  await waitFor(() => expect(destination).toHaveValue('LIB::LIB_R1'));
+  expect(screen.getByRole('button', { name: 'Share directions to Reading Room · L-101' })).toBeInTheDocument();
+});

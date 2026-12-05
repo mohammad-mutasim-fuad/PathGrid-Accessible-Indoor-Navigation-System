@@ -7,6 +7,7 @@
  *   /?building=<buildingId>&floor=<floorNumber>&start=<nodeId>
  */
 import QRCode from 'qrcode';
+import { buildMapUrl } from './routeUtils';
 
 /** Node types that make sense as a physical "You are here" QR location. */
 export const QR_NODE_TYPES = Object.freeze(['entrance', 'elevator', 'stairs', 'ramp', 'room', 'restroom']);
@@ -47,27 +48,28 @@ export const getQrNodeOptions = (nodes) => {
       || a.id.localeCompare(b.id));
 };
 
+/** QR code purposes: "you are here" (start) or "directions to" a place (to). */
+export const QR_MODES = Object.freeze(['start', 'to']);
+
 /**
- * Full public navigation URL that opens the map at a building, floor and
- * start node.
+ * Full public navigation URL for a QR code: opens the map at a building and
+ * floor with the node as the start ("start" mode, the default) or as the
+ * destination ("to" mode).
  *
- * @param {{ origin: string, basePath?: string, buildingId: string, floor: number, nodeId: string }} target
+ * @param {{ origin: string, basePath?: string, buildingId: string, floor: number, nodeId: string, mode?: 'start'|'to' }} target
  * @returns {string}
  */
 export const buildNavigationUrl = ({
-  origin, basePath = '', buildingId, floor, nodeId,
+  origin, basePath = '', buildingId, floor, nodeId, mode = 'start',
 }) => {
   if (!origin) throw new TypeError('origin is required.');
   if (!buildingId) throw new TypeError('buildingId is required.');
   if (!Number.isInteger(floor)) throw new TypeError('floor must be an integer.');
   if (!nodeId) throw new TypeError('nodeId is required.');
-
-  const path = `${String(basePath).replace(/\/+$/, '')}/`;
-  const url = new URL(path, origin);
-  url.searchParams.set('building', buildingId);
-  url.searchParams.set('floor', String(floor));
-  url.searchParams.set('start', nodeId);
-  return url.toString();
+  if (!QR_MODES.includes(mode)) throw new TypeError('mode must be "start" or "to".');
+  return buildMapUrl({
+    origin, basePath, buildingId, floor, ...(mode === 'to' ? { to: nodeId } : { start: nodeId }),
+  });
 };
 
 /** File-system-safe slug: letters, digits, "-" and "_" only. */
@@ -76,8 +78,11 @@ const slug = (value) => String(value)
   .replace(/[^A-Za-z0-9_-]+/g, '-')
   .replace(/^-+|-+$/g, '') || 'x';
 
-/** e.g. ("ENG_MAIN", 2, "N201") -> "pathgrid-qr-ENG_MAIN-fl2-N201.png" */
-export const buildQrFilename = (buildingId, floor, nodeId) => `pathgrid-qr-${slug(buildingId)}-fl${floor}-${slug(nodeId)}.png`;
+/**
+ * e.g. ("ENG_MAIN", 2, "N201") -> "pathgrid-qr-ENG_MAIN-fl2-N201.png";
+ * "to" codes get "-to" ("pathgrid-qr-ENG_MAIN-fl2-to-N201.png").
+ */
+export const buildQrFilename = (buildingId, floor, nodeId, mode = 'start') => `pathgrid-qr-${slug(buildingId)}-fl${floor}-${mode === 'to' ? 'to-' : ''}${slug(nodeId)}.png`;
 
 /**
  * Encodes `text` as a QR code.

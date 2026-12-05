@@ -44,7 +44,7 @@ describe('buildNavigationUrl', () => {
     });
     expect(url).toBe('https://pathgrid-573.web.app/?building=ENG_MAIN&floor=2&start=F2_ELEV_1');
     expect(parseQrParams(new URL(url).search)).toEqual({
-      buildingId: 'ENG_MAIN', floor: 2, startNodeId: 'F2_ELEV_1',
+      buildingId: 'ENG_MAIN', floor: 2, startNodeId: 'F2_ELEV_1', targetNodeId: null,
     });
   });
 
@@ -53,7 +53,9 @@ describe('buildNavigationUrl', () => {
       origin: 'http://localhost:3000', basePath: '/app/', buildingId: 'B 1&2', floor: -1, nodeId: 'R#1',
     });
     expect(url).toBe('http://localhost:3000/app/?building=B+1%262&floor=-1&start=R%231');
-    expect(parseQrParams(new URL(url).search)).toEqual({ buildingId: 'B 1&2', floor: -1, startNodeId: 'R#1' });
+    expect(parseQrParams(new URL(url).search)).toEqual({
+      buildingId: 'B 1&2', floor: -1, startNodeId: 'R#1', targetNodeId: null,
+    });
   });
 
   test('rejects incomplete targets', () => {
@@ -129,5 +131,17 @@ describe('canvasToPngBlob', () => {
 
   test('resolves null when toBlob is unavailable', async () => {
     await expect(canvasToPngBlob({})).resolves.toBeNull();
+  });
+});
+
+describe('"directions to" QR codes', () => {
+  test('use `to` instead of `start` and a distinct file name', () => {
+    expect(buildNavigationUrl({
+      origin: 'https://pathgrid-573.web.app', buildingId: 'LIB', floor: 1, nodeId: 'LIB_R1', mode: 'to',
+    })).toBe('https://pathgrid-573.web.app/?building=LIB&floor=1&to=LIB_R1');
+    expect(buildQrFilename('LIB', 1, 'LIB_R1', 'to')).toBe('pathgrid-qr-LIB-fl1-to-LIB_R1.png');
+    expect(() => buildNavigationUrl({
+      origin: 'https://x', buildingId: 'B', floor: 1, nodeId: 'N', mode: 'here',
+    })).toThrow(TypeError);
   });
 });
