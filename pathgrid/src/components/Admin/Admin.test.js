@@ -37,7 +37,7 @@ beforeEach(() => {
 });
 
 describe('admin route protection', () => {
-  test.each(['/admin/dashboard', '/admin/editor', '/admin/settings'])(
+  test.each(['/admin/dashboard', '/admin/editor', '/admin/qr-codes', '/admin/settings'])(
     '%s redirects signed-out visitors to /admin/login',
     async (path) => {
       renderAt(path);
@@ -45,6 +45,14 @@ describe('admin route protection', () => {
       expect(screen.queryByRole('navigation', { name: 'Admin' })).not.toBeInTheDocument();
     },
   );
+
+  test('the QR Codes page is reachable from the admin navigation', async () => {
+    await enterDemoAt('/admin/dashboard', 'Dashboard');
+    userEvent.click(screen.getByRole('link', { name: 'QR Codes' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'QR Codes' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'QR Codes' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByLabelText('Link')).toHaveValue('http://localhost/?building=ENG_MAIN&floor=1&start=N100');
+  });
 
   test('/admin and unknown admin paths also end at the login page', async () => {
     renderAt('/admin/unknown-page');
