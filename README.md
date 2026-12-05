@@ -1,2 +1,57 @@
-# PathGrid-Accessible-Indoor-Navigation-System
-Accessible Indoor Navigation PWA for multi-floor routing.
+# PathGrid – Accessible Indoor Navigation
+
+Accessible indoor navigation PWA for campuses, hospitals and malls. Visitors scan a QR code and get step-by-step,
+wheelchair-aware directions to any room, on any floor, in any building of the site — no login, works offline.
+
+Live: https://pathgrid-573.web.app
+
+## What it does
+
+**For visitors (no login)**
+- Route planner with start/destination, **Find a place** search (name, room number, category, department, keywords),
+  **Nearest restroom / Nearest exit**.
+- Multi-floor and **multi-building** routes with turn-by-turn directions ("Leave Engineering Complex at Main Entrance and
+  walk 120 m to Library, East Door").
+- **Wheelchair Mode** avoids stairs, steps and out-of-service elevators.
+- QR links: `?building=ID&start=NODE` ("you are here") and `?building=ID&to=NODE` ("directions to"); **Share directions**.
+- Live updates when facilities change; offline-capable PWA.
+
+**For admins (`/admin`)**
+1. **Upload a floor plan** per floor (PNG/JPEG/WebP; compressed in the browser and stored in Firestore).
+2. **Calibrate the scale** by measuring a known length — all distances become metres.
+3. **Scan the floor plan**: walkways, rooms with their doors, and entrances are detected automatically; review the teal
+   preview and **Accept** (one undo step).
+4. **Label places** quickly (name + Enter, quick type/category buttons) and add room numbers, departments, keywords.
+5. **Link floors** with suggested stair/elevator links; set floor-change costs.
+6. **Campus**: group buildings and list the walking connections between them.
+7. **QR Codes**: print "You are here" and "Directions to" codes; toggle out-of-service elevators on the Dashboard.
+
+## Develop
+
+The React app lives in [`pathgrid/`](pathgrid/).
+
+```bash
+cd pathgrid
+npm install
+npm start                # dev server (Tailwind watcher + react-scripts)
+npm test                 # Jest (unit + UI)
+npm run build            # production build
+npm run test:rules       # Firestore rules on the emulator (Firebase CLI + Java 21+)
+```
+
+Without `REACT_APP_FIREBASE_*` variables (see `pathgrid/.env.example`) the app runs on bundled sample data and the admin
+portal offers a **demo mode** whose changes stay in the browser tab.
+
+## Deploy
+
+```bash
+cd pathgrid && npm run build && cd ..
+firebase deploy --only hosting           # the web app
+firebase deploy --only firestore:rules   # when firestore.rules changed
+```
+
+## Documentation
+
+- [PRD_Context.md](PRD_Context.md) — requirements, Firestore schema (`buildings`, `floors`, `floor_plans`, `campuses`), workflows
+- [SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md) — architecture, including the smart-mapping and campus extensions
+- [PROJECT_DOCUMENTATION.md](PROJECT_DOCUMENTATION.md) — project overview
