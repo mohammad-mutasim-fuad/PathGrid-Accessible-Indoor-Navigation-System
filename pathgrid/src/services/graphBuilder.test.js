@@ -6,6 +6,7 @@ import {
   MAX_FLOOR_NUMBER,
   getNextFloorNumber,
   findLinkedNodes,
+  planFloorDeletion,
 } from './graphBuilder';
 
 const floor = (floorNumber, nodes, edges = []) => ({
@@ -195,5 +196,39 @@ describe('findLinkedNodes', () => {
     expect(findLinkedNodes(floors, 1, floors[0].graph_topology.nodes[1])).toEqual([]);
     expect(findLinkedNodes(floors, 1, { id: 'X', type: 'stairs' })).toEqual([]);
     expect(findLinkedNodes(floors, 1, { id: 'R', type: 'room', transition_id: 'ST' })).toEqual([]);
+  });
+});
+
+describe('planFloorDeletion', () => {
+  test('deleting the top floor lowers total_floors and keeps the default', () => {
+    expect(planFloorDeletion({ floorNumbers: [1, 2, 3], floorNumber: 3, building: { default_floor: 1 } })).toEqual({
+      remainingFloors: [1, 2], buildingChanges: { total_floors: 2 }, nextActiveFloor: 2,
+    });
+  });
+
+  test('deleting a middle floor keeps total_floors as the highest remaining floor', () => {
+    expect(planFloorDeletion({ floorNumbers: [1, 2, 3], floorNumber: 2, building: { default_floor: 1 } })).toEqual({
+      remainingFloors: [1, 3], buildingChanges: { total_floors: 3 }, nextActiveFloor: 1,
+    });
+  });
+
+  test('deleting the default floor moves default_floor to the lowest remaining floor', () => {
+    expect(planFloorDeletion({ floorNumbers: [3, 1, 2], floorNumber: 1, building: { default_floor: 1 } })).toEqual({
+      remainingFloors: [2, 3], buildingChanges: { total_floors: 3, default_floor: 2 }, nextActiveFloor: 2,
+    });
+  });
+
+  test('a missing or invalid default_floor is repaired', () => {
+    expect(planFloorDeletion({ floorNumbers: [1, 2], floorNumber: 2, building: {} }).buildingChanges)
+      .toEqual({ total_floors: 1, default_floor: 1 });
+    expect(planFloorDeletion({ floorNumbers: [1, 2, 3], floorNumber: 3, building: { default_floor: 9 } }).buildingChanges)
+      .toEqual({ total_floors: 2, default_floor: 1 });
+  });
+
+  test('refuses to delete the last floor or a floor that does not exist', () => {
+    expect(() => planFloorDeletion({ floorNumbers: [1], floorNumber: 1, building: {} }))
+      .toThrow(/must keep at least one floor/);
+    expect(() => planFloorDeletion({ floorNumbers: [1, 2], floorNumber: 5, building: {} }))
+      .toThrow(/Floor 5 does not exist/);
   });
 });

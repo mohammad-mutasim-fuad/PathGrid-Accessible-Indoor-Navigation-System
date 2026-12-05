@@ -22,7 +22,7 @@ import {
 } from 'firebase/firestore';
 import { db, isFirebaseConfigured, requireDb } from './firebase';
 import {
-  buildBuildingGraph, floorDocId, getNextFloorNumber, validateTopology,
+  buildBuildingGraph, floorDocId, getNextFloorNumber, planFloorDeletion, validateTopology,
 } from './graphBuilder';
 import mockMapData from '../data/mockMapData.json';
 
@@ -417,6 +417,56 @@ export const addFloor = async (buildingId) => {
     });
     transaction.update(bRef, buildingChanges);
     return nextFloor;
+  });
+};
+
+/**
+ * Deletes one floor document and updates the building in a single
+ * transaction (see planFloorDeletion for total_floors / default_floor).
+ * Refuses to delete a building's last floor.
+ *
+ * @returns {Promise<{ deletedFloor: number, remainingFloors: number[], nextActiveFloor: number }>}
+ */
+export const deleteFloor = async (buildingId, floorNumber) => {
+  assertBuildingId(buildingId);
+  if (!Number.isInteger(floorNumber)) throw new TypeError('floorNumber must be an integer.');
+  const firestore = requireDb();
+
+  // Transactions cannot run queries: discover the floor documents first, then
+  // re-read every one inside the transaction so the plan uses fresh data.
+  const existing = await getDocs(
+    query(collection(firestore, FLOORS_COLLECTION), where('building_id', '==', buildingId)),
+  );
+  const floorRefs = existing.docs.map((floorDoc) => floorDoc.ref);
+
+  return runTransaction(firestore, async (transaction) => {
+    const bRef = buildingRef(firestore, buildingId);
+    const [buildingSnap, ...floorSnaps] = await Promise.all([
+      transaction.get(bRef),
+      ...floorRefs.map((ref) => transaction.get(ref)),
+    ]);
+    if (!buildingSnap.exists()) throw new Error(`Building "${buildingId}" was not found.`);
+
+    const present = floorSnaps
+      .filter((snap) => snap.exists())
+      .map((snap) => ({ ref: snap.ref, number: normalizeFloor(snap.id, snap.data()).floor_number }))
+      .filter((floor) => floor.number !== null);
+    const target = present.find((floor) => floor.number === floorNumber);
+    if (!target) throw new Error(`Floor ${floorNumber} no longer exists. Reload and try again.`);
+
+    const plan = planFloorDeletion({
+      floorNumbers: present.map((floor) => floor.number),
+      floorNumber,
+      building: buildingSnap.data(),
+    });
+
+    transaction.delete(target.ref);
+    transaction.update(bRef, { ...plan.buildingChanges, ...mapUpdatedFields() });
+    return {
+      deletedFloor: floorNumber,
+      remainingFloors: plan.remainingFloors,
+      nextActiveFloor: plan.nextActiveFloor,
+    };
   });
 };
 

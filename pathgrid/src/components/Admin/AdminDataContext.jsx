@@ -99,6 +99,8 @@ export function AdminDataProvider({ children }) {
     setData(result);
     setError('');
     setStatus('ready');
+    // eslint-disable-next-line consistent-return
+    return result;
   }, [repository, buildingId]);
 
   const setElevatorOutOfService = useCallback(async (elevatorKey, outOfService) => {
@@ -116,6 +118,17 @@ export function AdminDataProvider({ children }) {
   const saveFloorTopology = useCallback(async (floorNumber, topology, options = {}) => {
     await repository.saveFloorTopology(buildingId, floorNumber, topology, options);
     await refresh();
+  }, [repository, buildingId, refresh]);
+
+  /**
+   * Deletes a floor, reloads the building and resolves to
+   * { deletedFloor, remainingFloors, nextActiveFloor, floors } where `floors`
+   * is the freshly loaded list (so callers never use stale floor data).
+   */
+  const deleteFloor = useCallback(async (floorNumber) => {
+    const result = await repository.deleteFloor(buildingId, floorNumber);
+    const fresh = await refresh();
+    return { ...result, floors: fresh?.floors ?? [] };
   }, [repository, buildingId, refresh]);
 
   /** Creates the next floor, reloads the building and resolves to the new floor number. */
@@ -157,9 +170,10 @@ export function AdminDataProvider({ children }) {
     saveFloorTopology,
     seedSampleData,
     addFloor,
+    deleteFloor,
   }), [
     repository.mode, buildings, buildingId, data, status, error, refresh, retry,
-    setElevatorOutOfService, setEdgeOutOfService, saveFloorTopology, seedSampleData, addFloor,
+    setElevatorOutOfService, setEdgeOutOfService, saveFloorTopology, seedSampleData, addFloor, deleteFloor,
   ]);
 
   return <AdminDataContext.Provider value={value}>{children}</AdminDataContext.Provider>;

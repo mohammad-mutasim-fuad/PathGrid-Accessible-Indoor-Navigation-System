@@ -426,3 +426,107 @@ describe('admin map editor: cross-floor links', () => {
     expect(findShortestPath(graph, 'N100', 'N304', false).found).toBe(true);
   });
 });
+
+describe('admin map editor: Delete Floor', () => {
+  const floorOptions = () => within(screen.getByLabelText('Floor')).getAllByRole('option').map((o) => o.textContent);
+  const demoBuilding = () => getDemoAdminRepository().loadBuilding('ENG_MAIN');
+  let confirmSpy;
+
+  afterEach(() => confirmSpy?.mockRestore());
+
+  test('is disabled when only one floor exists', async () => {
+    const repo = getDemoAdminRepository();
+    await repo.deleteFloor('ENG_MAIN', 3);
+    await repo.deleteFloor('ENG_MAIN', 2);
+    await enterDemoAt('/admin/editor', 'Map Editor');
+
+    const button = screen.getByRole('button', { name: 'Delete Floor' });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('title', 'A building must keep at least one floor.');
+  });
+
+  test('cancelling the confirmation leaves everything untouched', async () => {
+    confirmSpy = jest.spyOn(window, 'confirm').mockReturnValue(false);
+    await enterDemoAt('/admin/editor', 'Map Editor');
+
+    userEvent.click(screen.getByRole('button', { name: 'Delete Floor' }));
+
+    const message = confirmSpy.mock.calls[0][0];
+    expect(message).toMatch(/^Delete Floor 1\?/);
+    expect(message).toMatch(/All 18 nodes and 17 connections on Floor 1 will be permanently deleted\./);
+    expect(message).toMatch(/4 staircase\/elevator links to other floors will be removed\./);
+    expect(message).toMatch(/This cannot be undone\./);
+    expect(message).not.toMatch(/unsaved/);
+    expect((await demoBuilding()).floors).toHaveLength(3);
+    expect(floorOptions()).toEqual(['Floor 1', 'Floor 2', 'Floor 3']);
+  });
+
+  test('confirming deletes the floor and switches to the floor below with its graph loaded', async () => {
+    confirmSpy = jest.spyOn(window, 'confirm').mockReturnValue(true);
+    await enterDemoAt('/admin/editor', 'Map Editor');
+    userEvent.selectOptions(screen.getByLabelText('Floor'), '2');
+
+    userEvent.click(screen.getByRole('button', { name: 'Delete Floor' }));
+
+    expect(await screen.findByText('Floor 2 deleted. Now editing Floor 1.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Floor')).toHaveValue('1');
+    // Graph of the new floor is loaded in the same update (no stale nodes).
+    expect(screen.getByText('Nodes on floor 1 (18)')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save floor 1' })).toBeDisabled();
+    expect(floorOptions()).toEqual(['Floor 1', 'Floor 3']);
+
+    const { building, floors } = await demoBuilding();
+    expect(floors.map((f) => f.floor_number)).toEqual([1, 3]);
+    expect(building).toMatchObject({ total_floors: 3, default_floor: 1 });
+  });
+
+  test('deleting the default (lowest) floor switches to the lowest remaining floor', async () => {
+    confirmSpy = jest.spyOn(window, 'confirm').mockReturnValue(true);
+    await enterDemoAt('/admin/editor', 'Map Editor');
+
+    userEvent.click(screen.getByRole('button', { name: 'Delete Floor' }));
+
+    expect(await screen.findByText('Floor 1 deleted. Now editing Floor 2.')).toBeInTheDocument();
+    expect(screen.getByText('Nodes on floor 2 (17)')).toBeInTheDocument();
+    expect((await demoBuilding()).building).toMatchObject({ total_floors: 3, default_floor: 2 });
+  });
+
+  test('ignores double-clicks while deleting', async () => {
+    confirmSpy = jest.spyOn(window, 'confirm').mockReturnValue(true);
+    await enterDemoAt('/admin/editor', 'Map Editor');
+    const button = screen.getByRole('button', { name: 'Delete Floor' });
+
+    userEvent.click(button);
+    userEvent.click(button);
+
+    expect(screen.getByRole('button', { name: 'Deleting floor…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Add Floor' })).toBeDisabled();
+    await screen.findByText('Floor 1 deleted. Now editing Floor 2.');
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect((await demoBuilding()).floors.map((f) => f.floor_number)).toEqual([2, 3]);
+  });
+
+  test('warns that unsaved edits on the floor will be discarded', async () => {
+    confirmSpy = jest.spyOn(window, 'confirm').mockReturnValue(false);
+    await enterDemoAt('/admin/editor', 'Map Editor');
+    userEvent.click(screen.getByRole('button', { name: 'Add at center' }));
+
+    userEvent.click(screen.getByRole('button', { name: 'Delete Floor' }));
+
+    expect(confirmSpy.mock.calls[0][0]).toMatch(/Your unsaved changes on Floor 1 will also be discarded\./);
+    expect(screen.getByText('Nodes on floor 1 (19)')).toBeInTheDocument();
+  });
+
+  test('Add Floor after deleting the top floor reuses the next number', async () => {
+    confirmSpy = jest.spyOn(window, 'confirm').mockReturnValue(true);
+    await enterDemoAt('/admin/editor', 'Map Editor');
+    userEvent.selectOptions(screen.getByLabelText('Floor'), '3');
+    userEvent.click(screen.getByRole('button', { name: 'Delete Floor' }));
+    await screen.findByText('Floor 3 deleted. Now editing Floor 2.');
+
+    userEvent.click(screen.getByRole('button', { name: 'Add Floor' }));
+
+    expect(await screen.findByText('Floor 3 added. You can start drawing it now.')).toBeInTheDocument();
+    expect((await demoBuilding()).building.total_floors).toBe(3);
+  });
+});
