@@ -398,3 +398,21 @@ describe('demo floor plans and scale', () => {
     await expect(repo.saveBuildingScale('ENG_MAIN', -1)).rejects.toThrow(RangeError);
   });
 });
+
+describe('floor change costs', () => {
+  test('live repository delegates to dbService', async () => {
+    await liveAdminRepository.saveTransitionWeights('ENG_MAIN', { elevator: 8, stairs: 30 });
+    expect(dbService.saveTransitionWeights).toHaveBeenCalledWith('ENG_MAIN', { elevator: 8, stairs: 30 });
+  });
+
+  test('demo repository validates and stores them, and routing uses them', async () => {
+    const repo = createDemoAdminRepository();
+    await expect(repo.saveTransitionWeights('ENG_MAIN', { elevator: 0, stairs: 15 })).rejects.toThrow(/elevator cost/);
+    await repo.saveTransitionWeights('ENG_MAIN', { elevator: 8, stairs: 300 });
+    const { building, floors } = await repo.loadBuilding('ENG_MAIN');
+    expect(building.transition_weights).toEqual({ elevator: 8, stairs: 300 });
+    const graph = buildBuildingGraph(floors, building.transition_weights);
+    const stairsEdge = graph.edges.find((e) => e.type === 'stairs' && e.source !== e.target && /STAIRS/i.test(e.source));
+    expect(stairsEdge.weight % 300).toBe(0);
+  });
+});

@@ -23,7 +23,7 @@ import {
 } from 'firebase/firestore';
 import { db, isFirebaseConfigured, requireDb } from './firebase';
 import {
-  buildBuildingGraph, floorDocId, getNextFloorNumber, planFloorDeletion, validateTopology,
+  buildBuildingGraph, floorDocId, getNextFloorNumber, planFloorDeletion, validateTopology, validateTransitionWeights,
 } from './graphBuilder';
 import {
   canvasSizeWithPlan, FLOOR_PLANS_COLLECTION, floorPlanPointer, MAX_PLAN_DATA_CHARS, STORED_PLAN_TYPES,
@@ -562,6 +562,23 @@ export const removeFloorPlan = async (buildingId, floorNumber) => {
   batch.delete(doc(firestore, FLOOR_PLANS_COLLECTION, floorDocId(buildingId, floorNumber)));
   batch.update(floorRef(firestore, buildingId, floorNumber), { floor_plan_image_url: '' });
   batch.update(buildingRef(firestore, buildingId), mapUpdatedFields());
+  await batch.commit();
+};
+
+/**
+ * Sets the building's floor-change costs ({ elevator, stairs } in metres of
+ * walking per floor), which the router adds for each floor changed.
+ */
+export const saveTransitionWeights = async (buildingId, weights) => {
+  assertBuildingId(buildingId);
+  const errors = validateTransitionWeights(weights);
+  if (errors.length > 0) throw new RangeError(errors.join(' '));
+  const firestore = requireDb();
+  const batch = writeBatch(firestore);
+  batch.update(buildingRef(firestore, buildingId), {
+    transition_weights: { elevator: weights.elevator, stairs: weights.stairs },
+    ...mapUpdatedFields(),
+  });
   await batch.commit();
 };
 

@@ -11,6 +11,10 @@ import FloorPlanPanel from './FloorPlanPanel';
 import ScaleCalibrationPanel from './ScaleCalibrationPanel';
 import ScanPanel from './ScanPanel';
 import LabelQueuePanel from './LabelQueuePanel';
+import VerticalSuggestionsPanel from './VerticalSuggestionsPanel';
+import {
+  DEFAULT_SUGGESTION_METERS, suggestVerticalLinks, unlinkedVerticalNodes,
+} from '../../services/verticalLinks';
 import useFloorPlanSource from '../../hooks/useFloorPlanSource';
 import {
   BUTTON, Card, ErrorNotice, INPUT, PageHeader,
@@ -22,6 +26,7 @@ import {
   applyLinkedNodeUpdates,
   computeEdgeWeight,
   connects,
+  isMeasuredWeight,
   createNode,
   editorReducer,
   initEditorState,
@@ -454,6 +459,11 @@ function EdgePanel({
           {`Use ${distance ?? '—'} m`}
         </button>
       </div>
+      <p className="-mt-2 text-xs text-slate-500">
+        {edge.weight === undefined || distance === null || isMeasuredWeight(edge.weight, distance)
+          ? 'Measured from the map. Updates when nodes move or the scale changes.'
+          : `Entered by hand (the map measures ${distance} m). Kept when nodes move or the scale changes.`}
+      </p>
       <Checkbox
         label="Step-free accessible"
         checked={edge.is_accessible !== false}
@@ -515,6 +525,7 @@ export default function Editor() {
   const [measurePoints, setMeasurePoints] = useState([]);
   // Walkways found by "Scan floor plan", shown until accepted or discarded.
   const [scanDraft, setScanDraft] = useState(null);
+  const [suggestionMeters, setSuggestionMeters] = useState(DEFAULT_SUGGESTION_METERS);
   // Plan uploads and scale changes reload the building; edits made meanwhile would be lost.
   const [dataOperationBusy, setDataOperationBusy] = useState(false);
 
@@ -608,6 +619,15 @@ export default function Editor() {
     return { linked, options };
   }, [selectedNode, linkedFloors, floorNumber, pendingLinks, topology, transitionIds]);
 
+  // Stairs/elevators that sit on top of a same-type node on another floor.
+  const verticalSuggestions = useMemo(() => suggestVerticalLinks({
+    floors: linkedFloors, floorNumber, topology, unitsPerMeter, maxMeters: suggestionMeters,
+  }), [linkedFloors, floorNumber, topology, unitsPerMeter, suggestionMeters]);
+  const unlinkedVertical = useMemo(
+    () => unlinkedVerticalNodes({ floors: linkedFloors, floorNumber, topology }),
+    [linkedFloors, floorNumber, topology],
+  );
+
   /* ----------------------------- actions ------------------------------ */
 
   const clearTransient = useCallback(() => {
@@ -667,6 +687,20 @@ export default function Editor() {
     }
     clearTransient();
   }, [linkedFloors, floorNumber, topology, transitionIds, updateNode, clearTransient]);
+
+  /** Applies a suggested floor link: this node's id now, other floors' ids when the floor is saved. */
+  const applyVerticalSuggestion = useCallback((suggestion) => {
+    if (suggestion.error) return;
+    if (suggestion.nodeChanges) updateNode(suggestion.node.id, suggestion.nodeChanges);
+    if (suggestion.linkedUpdates.length > 0) {
+      setPendingLinks((current) => [
+        ...current.filter((p) => !suggestion.linkedUpdates
+          .some((u) => u.floorNumber === p.floorNumber && u.nodeId === p.nodeId)),
+        ...suggestion.linkedUpdates,
+      ]);
+    }
+    clearTransient();
+  }, [updateNode, clearTransient]);
 
   /** Detaches a staircase/elevator from its shaft (other floors stay linked to each other). */
   const unlinkVertical = useCallback((node) => {
@@ -1194,6 +1228,15 @@ export default function Editor() {
               disabled={floorOperationBusy}
             />
           )}
+
+          <VerticalSuggestionsPanel
+            floorNumber={floorNumber}
+            suggestions={verticalSuggestions}
+            unlinkedCount={unlinkedVertical.length}
+            maxMeters={suggestionMeters}
+            onMaxMetersChange={setSuggestionMeters}
+            onApply={applyVerticalSuggestion}
+          />
 
           <LabelQueuePanel
             nodes={topology.nodes}

@@ -12,6 +12,12 @@ export const computeEdgeWeight = (a, b, unitsPerMeter = DEFAULT_UNITS_PER_METER)
   return Math.round((Math.hypot(a.x - b.x, a.y - b.y) / scale) * 10) / 10;
 };
 
+/**
+ * True when an edge weight is (still) the measured length of the edge,
+ * allowing for 0.1 m rounding. Other weights were typed in by an admin.
+ */
+export const isMeasuredWeight = (weight, measured) => Math.abs(weight - measured) <= 0.1 + 1e-9;
+
 /** Accepted range for units_per_meter (map units, i.e. plan pixels, per metre). */
 export const MIN_UNITS_PER_METER = 0.1;
 export const MAX_UNITS_PER_METER = 1000;
@@ -50,7 +56,7 @@ export const rescaleTopology = (topology, oldUnitsPerMeter, newUnitsPerMeter) =>
     const b = nodeById.get(edge.target);
     if (!a || !b) return edge;
     const auto = computeEdgeWeight(a, b, oldUnitsPerMeter);
-    const isAuto = edge.weight === undefined || Math.abs(edge.weight - auto) <= 0.1 + 1e-9;
+    const isAuto = edge.weight === undefined || isMeasuredWeight(edge.weight, auto);
     if (!isAuto) {
       kept += 1;
       return edge;

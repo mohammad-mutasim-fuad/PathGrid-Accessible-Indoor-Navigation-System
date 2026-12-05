@@ -153,6 +153,12 @@ export function AdminDataProvider({ children }) {
     return result;
   }, [repository, buildingId, refresh]);
 
+  /** Saves the floor-change costs ({ elevator, stairs }), then reloads the building. */
+  const saveTransitionWeights = useCallback(async (weights) => {
+    await repository.saveTransitionWeights(buildingId, weights);
+    await refresh();
+  }, [repository, buildingId, refresh]);
+
   /** Creates the next floor, reloads the building and resolves to the new floor number. */
   const addFloor = useCallback(async () => {
     const floorNumber = await repository.addFloor(buildingId);
@@ -197,10 +203,11 @@ export function AdminDataProvider({ children }) {
     uploadFloorPlan,
     removeFloorPlan,
     setBuildingScale,
+    saveTransitionWeights,
   }), [
     repository.mode, buildings, buildingId, data, status, error, refresh, retry,
     setElevatorOutOfService, setEdgeOutOfService, saveFloorTopology, seedSampleData, addFloor, deleteFloor,
-    getFloorPlan, uploadFloorPlan, removeFloorPlan, setBuildingScale,
+    getFloorPlan, uploadFloorPlan, removeFloorPlan, setBuildingScale, saveTransitionWeights,
   ]);
 
   return <AdminDataContext.Provider value={value}>{children}</AdminDataContext.Provider>;

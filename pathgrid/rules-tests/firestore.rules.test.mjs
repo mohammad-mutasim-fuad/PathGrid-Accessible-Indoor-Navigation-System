@@ -516,3 +516,23 @@ describe('Scale calibration (dbService.saveBuildingScale transaction)', () => {
     await assertFails(saveScale(userDb(), 20));
   });
 });
+
+describe('Floor change costs (dbService.saveTransitionWeights batch)', () => {
+  const saveWeights = (db, weights) => {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'buildings/ENG_MAIN'), {
+      transition_weights: weights, isMapUpdated: true, last_updated_timestamp: '2026-12-05T10:00:00.000Z',
+    });
+    return batch.commit();
+  };
+
+  test('an admin can set the elevator and stairs costs', async () => {
+    await assertSucceeds(saveWeights(listedAdminDb(), { elevator: 8, stairs: 40 }));
+  });
+
+  test('visitors and non-admins cannot, and the costs must be a map', async () => {
+    await assertFails(saveWeights(userDb(), { elevator: 8, stairs: 40 }));
+    await assertFails(saveWeights(publicDb(), { elevator: 8, stairs: 40 }));
+    await assertFails(saveWeights(listedAdminDb(), 'cheap'));
+  });
+});

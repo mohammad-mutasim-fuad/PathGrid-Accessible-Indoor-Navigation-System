@@ -15,6 +15,7 @@ import {
   removeFloorPlan,
   saveBuildingScale,
   saveFloorPlan,
+  saveTransitionWeights,
   getBuildingFloors,
   listBuildings,
   normalizeBuilding,
@@ -24,7 +25,9 @@ import {
   setElevatorOutOfService,
 } from './dbService';
 import { applyEdgeOutOfService, applyElevatorOutOfService, applyLinkedNodeUpdates } from './topologyEditor';
-import { floorDocId, getNextFloorNumber, planFloorDeletion } from './graphBuilder';
+import {
+  floorDocId, getNextFloorNumber, planFloorDeletion, validateTransitionWeights,
+} from './graphBuilder';
 import { canvasSizeWithPlan, floorPlanPointer } from './floorPlanService';
 import {
   MAX_UNITS_PER_METER, MIN_UNITS_PER_METER, rescaleTopology,
@@ -110,6 +113,8 @@ export const liveAdminRepository = Object.freeze({
   removeFloorPlan: (buildingId, floorNumber) => removeFloorPlan(buildingId, floorNumber),
   /** Sets units_per_meter and re-weights auto-computed distances on every floor. */
   saveBuildingScale: (buildingId, unitsPerMeter) => saveBuildingScale(buildingId, unitsPerMeter),
+  /** Sets the floor-change costs ({ elevator, stairs } metres per floor). */
+  saveTransitionWeights: (buildingId, weights) => saveTransitionWeights(buildingId, weights),
 });
 
 /**
@@ -287,6 +292,14 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
       building.units_per_meter = unitsPerMeter;
       touch(building);
       return { unitsPerMeter, rescaled, kept };
+    },
+    /** Mirrors dbService.saveTransitionWeights in memory. */
+    saveTransitionWeights: async (buildingId, weights) => {
+      const errors = validateTransitionWeights(weights);
+      if (errors.length > 0) throw new RangeError(errors.join(' '));
+      const building = findBuilding(buildingId);
+      building.transition_weights = { elevator: weights.elevator, stairs: weights.stairs };
+      touch(building);
     },
     /** Restores the bundled sample building (mirrors the live seed). */
     seedSampleData: async () => {

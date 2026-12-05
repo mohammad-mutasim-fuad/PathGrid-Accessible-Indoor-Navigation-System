@@ -399,3 +399,22 @@ describe('scan drafts', () => {
     expect(editorReducer(start, { type: 'applyDraft', nodes: [], edges: [] })).toBe(start);
   });
 });
+
+describe('hand-entered distances', () => {
+  const start = () => initEditorState({
+    nodes: [node('A', 0, 0), node('B', 100, 0), node('C', 0, 100)],
+    edges: [
+      { source: 'A', target: 'B', weight: 10 }, // measured (100 units at 10/m)
+      { source: 'A', target: 'C', weight: 42 }, // typed in by hand
+    ],
+  });
+
+  test('moving a node re-measures measured edges but keeps typed-in distances', () => {
+    const moved = editorReducer(start(), {
+      type: 'updateNode', id: 'A', changes: { x: 0, y: 50 }, unitsPerMeter: 10,
+    });
+    const weight = (target) => moved.topology.edges.find((e) => e.target === target).weight;
+    expect(weight('B')).toBeCloseTo(11.2, 1);
+    expect(weight('C')).toBe(42);
+  });
+});

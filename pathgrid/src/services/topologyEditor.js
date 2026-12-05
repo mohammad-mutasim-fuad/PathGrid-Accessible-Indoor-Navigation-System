@@ -6,12 +6,12 @@
 import {
   buildBuildingGraph, isVerticalNode, transitionGroupKey, validateTopology,
 } from './graphBuilder';
-import { computeEdgeWeight } from './distance';
+import { computeEdgeWeight, isMeasuredWeight } from './distance';
 
 // Distance & scale helpers live in distance.js (shared with the public bundle);
 // re-exported here so editor code keeps a single import.
 export {
-  computeEdgeWeight, computeUnitsPerMeter, MAX_UNITS_PER_METER, MIN_UNITS_PER_METER, rescaleTopology,
+  computeEdgeWeight, computeUnitsPerMeter, isMeasuredWeight, MAX_UNITS_PER_METER, MIN_UNITS_PER_METER, rescaleTopology,
 } from './distance';
 
 export const NODE_TYPES = Object.freeze(['room', 'corridor', 'entrance', 'restroom', 'elevator', 'stairs']);
@@ -151,17 +151,18 @@ const transform = (topology, action) => {
       const moved = updated.x !== current.x || updated.y !== current.y;
       const nextNodes = nodes.map((node) => (node.id === action.id ? updated : node));
       const nextNodeById = new Map(nextNodes.map((node) => [node.id, node]));
+      // Moving re-measures the node's edges, except distances typed in by hand
+      // (a weight that differs from the measured length before the move).
       const nextEdges = moved
-        ? edges.map((edge) => (edge.source === action.id || edge.target === action.id
-          ? {
+        ? edges.map((edge) => {
+          if (edge.source !== action.id && edge.target !== action.id) return edge;
+          const before = computeEdgeWeight(nodeById.get(edge.source), nodeById.get(edge.target), action.unitsPerMeter);
+          if (edge.weight !== undefined && !isMeasuredWeight(edge.weight, before)) return edge;
+          return {
             ...edge,
-            weight: computeEdgeWeight(
-              nextNodeById.get(edge.source),
-              nextNodeById.get(edge.target),
-              action.unitsPerMeter,
-            ),
-          }
-          : edge))
+            weight: computeEdgeWeight(nextNodeById.get(edge.source), nextNodeById.get(edge.target), action.unitsPerMeter),
+          };
+        })
         : edges;
       return { nodes: nextNodes, edges: nextEdges };
     }

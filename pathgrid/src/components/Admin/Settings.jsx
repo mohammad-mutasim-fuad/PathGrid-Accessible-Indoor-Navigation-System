@@ -1,15 +1,16 @@
-import { useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Building, Database, DatabaseBackup, LogOut, UserRound,
+  Building, Database, DatabaseBackup, Layers, LogOut, UserRound,
 } from 'lucide-react';
 import { useAdminAuth } from './AdminAuthContext';
 import { useAdminData } from './AdminDataContext';
 import { app, isFirebaseConfigured } from '../../services/firebase';
 import { describeFirestoreError, formatTimestamp } from '../../services/adminService';
 import {
-  BUTTON, Card, ErrorNotice, PageHeader,
+  BUTTON, Card, ErrorNotice, INPUT, PageHeader,
 } from './AdminUi';
+import { DEFAULT_TRANSITION_WEIGHTS, validateTransitionWeights } from '../../services/graphBuilder';
 
 /**
  * Loads the bundled sample building (ENG_MAIN, 3 floors with rooms,
@@ -65,6 +66,77 @@ function SampleDataCard({
   );
 }
 
+/**
+ * Floor-change costs (roadmap step 5): how many metres of walking one floor
+ * by elevator or by stairs is worth when the router compares routes.
+ */
+function FloorChangeCostCard({ weights, mode, onSave }) {
+  const ids = { elevator: useId(), stairs: useId() };
+  const current = { ...DEFAULT_TRANSITION_WEIGHTS, ...(weights ?? {}) };
+  const [values, setValues] = useState({ elevator: String(current.elevator), stairs: String(current.stairs) });
+  const [state, setState] = useState({ status: 'idle', message: '' });
+
+  useEffect(() => {
+    setValues({ elevator: String(current.elevator), stairs: String(current.stairs) });
+  }, [current.elevator, current.stairs]);
+
+  const parsed = { elevator: Number(values.elevator), stairs: Number(values.stairs) };
+  const errors = values.elevator.trim() === '' || values.stairs.trim() === ''
+    ? ['Enter both costs.']
+    : validateTransitionWeights(parsed);
+  const unchanged = parsed.elevator === current.elevator && parsed.stairs === current.stairs;
+
+  const save = async () => {
+    setState({ status: 'saving', message: '' });
+    try {
+      await onSave(parsed);
+      setState({ status: 'done', message: `Floor change costs saved${mode === 'demo' ? ' (demo session only)' : ''}. Routes use them right away.` });
+    } catch (error) {
+      setState({ status: 'error', message: error?.code ? describeFirestoreError(error) : error.message });
+    }
+  };
+
+  return (
+    <Card title="Floor change cost" icon={Layers}>
+      <p className="mb-4 text-sm text-slate-700">
+        How many metres of walking one floor is worth when routes are compared. Raise the stairs cost to prefer
+        elevators; Wheelchair Mode never uses stairs.
+      </p>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {[['elevator', 'Elevator, per floor (m)'], ['stairs', 'Stairs, per floor (m)']].map(([key, text]) => (
+          <div key={key}>
+            <label htmlFor={ids[key]} className="mb-1 block text-sm font-medium text-slate-700">{text}</label>
+            <input
+              id={ids[key]}
+              type="number"
+              min="1"
+              max="500"
+              step="1"
+              value={values[key]}
+              onChange={(event) => {
+                setValues((v) => ({ ...v, [key]: event.target.value }));
+                setState({ status: 'idle', message: '' });
+              }}
+              className={INPUT}
+            />
+          </div>
+        ))}
+      </div>
+      {!unchanged && errors.length > 0 && <p className="mt-3 text-sm font-medium text-red-800">{errors[0]}</p>}
+      {state.status === 'done' && <p role="status" className="mt-3 text-sm font-medium text-emerald-800">{state.message}</p>}
+      {state.status === 'error' && <div className="mt-3"><ErrorNotice message={state.message} /></div>}
+      <button
+        type="button"
+        onClick={save}
+        disabled={unchanged || errors.length > 0 || state.status === 'saving'}
+        className={`${BUTTON.primary} mt-4`}
+      >
+        {state.status === 'saving' ? 'Saving…' : 'Save floor change costs'}
+      </button>
+    </Card>
+  );
+}
+
 function DetailList({ items }) {
   return (
     <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-[12rem_1fr]">
@@ -84,7 +156,7 @@ function DetailList({ items }) {
 export default function Settings() {
   const { user, isDemo, signOut } = useAdminAuth();
   const {
-    building, floors, mode, seedSampleData,
+    building, floors, mode, seedSampleData, saveTransitionWeights,
   } = useAdminData();
   const navigate = useNavigate();
   const [signingOut, setSigningOut] = useState(false);
@@ -149,6 +221,10 @@ export default function Settings() {
             ]}
           />
         </Card>
+
+        {building && (
+          <FloorChangeCostCard weights={building.transition_weights} mode={mode} onSave={saveTransitionWeights} />
+        )}
 
         <Card title="Data source" icon={Database}>
           <DetailList
