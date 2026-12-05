@@ -13,6 +13,8 @@ import {
   MapPin,
   MoveVertical,
   Navigation,
+  Building2,
+  Footprints,
   QrCode,
   Route,
   Undo2,
@@ -27,6 +29,8 @@ const MANEUVER_ICONS = {
   right: CornerUpRight,
   'u-turn': Undo2,
   'change-floor': MoveVertical,
+  'change-building': Building2,
+  outdoor: Footprints,
   arrive: Flag,
 };
 
@@ -46,8 +50,8 @@ function LocationSelect({
         className="h-12 w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-base text-slate-900 focus:border-blue-700 focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-200"
       >
         <option value="">{placeholder}</option>
-        {groups.map(({ floor, locations }) => (
-          <optgroup key={floor} label={`Floor ${floor}`}>
+        {groups.map(({ floor, label, locations }) => (
+          <optgroup key={label ?? floor} label={label ?? `Floor ${floor}`}>
             {locations.map((location) => (
               <option key={location.id} value={location.id}>
                 {location.label ?? location.name}
@@ -161,6 +165,7 @@ function DirectionsList({ steps, onStepSelect }) {
  * @param {number} [props.routeFloorCount]
  * @param {string} [props.routeError] - user-facing failure message
  * @param {(step: object) => void} [props.onStepSelect]
+ * @param {string|null} [props.qrStartNodeId] - resolved QR start id (defaults to the URL's ?start=)
  */
 export default function RoomSelector({
   locations,
@@ -176,6 +181,7 @@ export default function RoomSelector({
   routeFloorCount = 0,
   routeError = '',
   onStepSelect,
+  qrStartNodeId,
 }) {
   const [searchParams] = useSearchParams();
   const [isExpanded, setIsExpanded] = useState(true);
@@ -186,7 +192,8 @@ export default function RoomSelector({
   const directionsId = useId();
 
   const groups = useMemo(() => groupLocationsByFloor(locations), [locations]);
-  const qrStartId = parseQrParams(searchParams).startNodeId;
+  // The page passes the resolved id (campus graphs namespace ids); otherwise read the URL.
+  const qrStartId = qrStartNodeId !== undefined ? qrStartNodeId : parseQrParams(searchParams).startNodeId;
 
   // Apply the QR start location once the building's locations have loaded.
   useEffect(() => {

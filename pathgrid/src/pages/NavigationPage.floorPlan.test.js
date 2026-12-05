@@ -14,6 +14,8 @@ import { clearFloorPlanCache } from '../hooks/useFloorPlanSource';
 jest.mock('../services/dbService', () => ({
   listBuildings: jest.fn(),
   loadBuildingGraph: jest.fn(),
+  // No campus: the page shows the building on its own.
+  loadCampusForBuilding: jest.fn(() => Promise.resolve(null)),
   subscribeToMapUpdates: jest.fn(() => () => {}),
   getFloorPlan: jest.fn(),
 }));

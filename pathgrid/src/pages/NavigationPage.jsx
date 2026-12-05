@@ -4,18 +4,21 @@ import { ArrowUpDown, CircleAlert, LoaderCircle, RefreshCw } from 'lucide-react'
 import AppHeader from '../components/AppHeader';
 import MapCanvas from '../components/MapCanvas';
 import FloorPicker from '../components/FloorPicker';
+import BuildingPicker from '../components/BuildingPicker';
 import RoomSelector from '../components/RoomSelector';
 import { findShortestPath } from '../services/aStarEngine';
 import {
-  getFloorPlan, listBuildings, loadBuildingGraph, subscribeToMapUpdates,
+  getFloorPlan, listBuildings, loadBuildingGraph, loadCampusForBuilding, subscribeToMapUpdates,
 } from '../services/dbService';
+import { campusNodeId, createCampusSite } from '../services/campusGraph';
 import useFloorPlanSource from '../hooks/useFloorPlanSource';
 import {
   describeRouteFailure,
   getCanvasSize,
   getFloorGraph,
-  getNextRouteFloor,
+  getNextRouteLevel,
   getRouteFloors,
+  getRouteLevels,
   getSelectableLocations,
   indexNodes,
   parseQrParams,
@@ -33,6 +36,23 @@ const resolveBuildingId = async (requestedId) => {
 };
 
 /**
+ * The requested building plus, when it belongs to a routable campus, the
+ * whole campus (step 7). Campus problems never block the building's map.
+ */
+const loadSite = async (buildingId) => {
+  const data = await loadBuildingGraph(buildingId);
+  let site = null;
+  try {
+    const campus = await loadCampusForBuilding(buildingId);
+    if (campus) site = createCampusSite(campus);
+  } catch (error) {
+    // eslint-disable-next-line no-console
+    console.warn('[PathGrid] Campus could not be loaded; showing the building only.', error);
+  }
+  return { data, site };
+};
+
+/**
  * Public, login-free navigation screen: map + floor picker + route planner.
  */
 export default function NavigationPage() {
@@ -41,6 +61,10 @@ export default function NavigationPage() {
 
   const [loadState, setLoadState] = useState({ status: 'loading', error: '' });
   const [buildingData, setBuildingData] = useState(null);
+  // Campus mode (step 7): { campus, buildings: Map, graph } or null.
+  const [site, setSite] = useState(null);
+  const [homeBuildingId, setHomeBuildingId] = useState(null);
+  const [activeBuildingId, setActiveBuildingId] = useState(null);
   const [activeFloor, setActiveFloor] = useState(null);
   const [startNodeId, setStartNodeId] = useState(null);
   const [targetNodeId, setTargetNodeId] = useState(null);
@@ -62,10 +86,15 @@ export default function NavigationPage() {
       setLoadState({ status: 'loading', error: '' });
       try {
         const buildingId = await resolveBuildingId(qr.buildingId);
-        const data = await loadBuildingGraph(buildingId);
+        // Load the campus too before showing anything, so a QR start is
+        // resolved against the final (campus) node ids.
+        const { data, site: loadedSite } = await loadSite(buildingId);
         if (cancelled) return;
 
         setBuildingData(data);
+        setSite(loadedSite);
+        setHomeBuildingId(buildingId);
+        setActiveBuildingId((current) => (loadedSite?.buildings.has(current) ? current : buildingId));
         const floorNumbers = data.floors.map((floor) => floor.floor_number);
         let initialFloor = floorNumbers[0] ?? null;
         if (floorNumbers.includes(qr.floor)) initialFloor = qr.floor;
@@ -73,18 +102,23 @@ export default function NavigationPage() {
         setActiveFloor((current) => (floorNumbers.includes(current) ? current : initialFloor));
         setLoadState({ status: 'ready', error: '' });
 
-        // PRD 5.2: refresh the graph when an admin publishes a facility change.
-        unsubscribe = subscribeToMapUpdates(buildingId, async () => {
+        // PRD 5.2: refresh the graph when an admin publishes a facility change
+        // in this building (or, on a campus, in any of its buildings).
+        const refresh = async () => {
           try {
-            const fresh = await loadBuildingGraph(buildingId);
+            const fresh = await loadSite(buildingId);
             if (cancelled) return;
             facilityUpdateRef.current = true;
-            setBuildingData(fresh);
+            setBuildingData(fresh.data);
+            setSite(fresh.site);
           } catch (error) {
             // eslint-disable-next-line no-console
             console.warn('[PathGrid] Could not refresh map after facility update.', error);
           }
-        });
+        };
+        const watched = loadedSite ? [...loadedSite.buildings.keys()] : [buildingId];
+        const unsubscribers = watched.map((id) => subscribeToMapUpdates(id, refresh));
+        unsubscribe = () => unsubscribers.forEach((stop) => stop?.());
       } catch (error) {
         if (!cancelled) setLoadState({ status: 'error', error: error.message });
       }
@@ -99,25 +133,46 @@ export default function NavigationPage() {
 
   /* ------------------------------ derived ------------------------------- */
 
-  const graph = buildingData?.graph ?? null;
+  const campusMode = Boolean(site);
+  const graph = site?.graph ?? buildingData?.graph ?? null;
+  // The building shown on the map (on a campus: the one picked; else the building).
+  const activeBuilding = campusMode ? site.buildings.get(activeBuildingId) ?? null : buildingData;
+  const viewBuildingId = campusMode ? activeBuildingId : undefined;
   const nodeById = useMemo(() => indexNodes(graph), [graph]);
+  // QR links name a node inside a building; campus graphs namespace node ids.
+  const qrStartId = useMemo(() => {
+    if (!qr.startNodeId) return null;
+    return campusMode ? campusNodeId(qr.buildingId ?? homeBuildingId, qr.startNodeId) : qr.startNodeId;
+  }, [qr.startNodeId, qr.buildingId, campusMode, homeBuildingId]);
   // A QR code may name a non-room start (elevator, stairs); keep it selectable.
   const locations = useMemo(
-    () => withQrStartLocation(getSelectableLocations(graph), graph, qr.startNodeId),
-    [graph, qr.startNodeId],
+    () => withQrStartLocation(getSelectableLocations(graph), graph, qrStartId),
+    [graph, qrStartId],
   );
   const floorNumbers = useMemo(
-    () => (buildingData?.floors ?? []).map((floor) => floor.floor_number).sort((a, b) => a - b),
-    [buildingData],
+    () => (activeBuilding?.floors ?? []).map((floor) => floor.floor_number).sort((a, b) => a - b),
+    [activeBuilding],
   );
-  const floorGraph = useMemo(() => getFloorGraph(graph, activeFloor), [graph, activeFloor]);
+  const floorGraph = useMemo(
+    () => getFloorGraph(graph, activeFloor, viewBuildingId),
+    [graph, activeFloor, viewBuildingId],
+  );
+  const campusBuildings = useMemo(() => (campusMode
+    ? [...site.buildings.values()]
+      .map(({ building }) => ({ id: building.building_id, name: building.building_name ?? building.building_id }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+    : []), [campusMode, site]);
 
   // A facility update may delete floors or nodes (e.g. an admin deleted a
   // floor): move off a vanished floor and drop selections that no longer exist.
   useEffect(() => {
-    if (!buildingData || floorNumbers.length === 0) return;
-    if (activeFloor !== null && !floorNumbers.includes(activeFloor)) {
-      const defaultFloor = buildingData.building?.default_floor;
+    if (campusMode && !site.buildings.has(activeBuildingId)) {
+      setActiveBuildingId(homeBuildingId);
+      return;
+    }
+    if (!activeBuilding || floorNumbers.length === 0) return;
+    if (activeFloor === null || !floorNumbers.includes(activeFloor)) {
+      const defaultFloor = activeBuilding.building?.default_floor;
       setActiveFloor(floorNumbers.includes(defaultFloor) ? defaultFloor : floorNumbers[0]);
     }
     const exists = (id) => !id || nodeById.has(id);
@@ -126,14 +181,17 @@ export default function NavigationPage() {
     setRouteRequest((current) => (current && (!nodeById.has(current.start) || !nodeById.has(current.target))
       ? null
       : current));
-  }, [buildingData, floorNumbers, activeFloor, nodeById, startNodeId, targetNodeId]);
+  }, [campusMode, site, activeBuildingId, homeBuildingId, activeBuilding, floorNumbers, activeFloor, nodeById, startNodeId, targetNodeId]);
   const canvasSize = useMemo(
-    () => getCanvasSize(buildingData?.building, graph?.nodes),
-    [buildingData, graph],
+    () => getCanvasSize(
+      activeBuilding?.building,
+      (graph?.nodes ?? []).filter((node) => !campusMode || node.building_id === activeBuildingId),
+    ),
+    [activeBuilding, graph, campusMode, activeBuildingId],
   );
   // Uploaded plans are stored in Firestore; the floor holds a pointer to them.
   const floorPlan = useFloorPlanSource(
-    buildingData?.floors.find((floor) => floor.floor_number === activeFloor)?.floor_plan_image_url ?? '',
+    activeBuilding?.floors.find((floor) => floor.floor_number === activeFloor)?.floor_plan_image_url ?? '',
     getFloorPlan,
   );
 
@@ -145,8 +203,16 @@ export default function NavigationPage() {
   }, [routeRequest, graph]);
 
   const route = routeResult?.found ? routeResult : null;
-  const routeFloors = useMemo(() => getRouteFloors(route?.path), [route]);
-  const nextFloor = route ? getNextRouteFloor(route.path, activeFloor) : null;
+  const routeFloors = useMemo(() => getRouteFloors(route?.path, viewBuildingId), [route, viewBuildingId]);
+  const routeLevels = useMemo(() => getRouteLevels(route?.path), [route]);
+  const routeBuildingIds = useMemo(
+    () => [...new Set(routeLevels.map((level) => level.buildingId).filter(Boolean))],
+    [routeLevels],
+  );
+  const nextLevel = route ? getNextRouteLevel(route.path, campusMode ? activeBuildingId : null, activeFloor) : null;
+  const nextLevelLabel = nextLevel && (nextLevel.buildingId && nextLevel.buildingId !== activeBuildingId
+    ? `Continue in ${nextLevel.buildingName ?? nextLevel.buildingId}, Floor ${nextLevel.floor}`
+    : `Switch to Floor ${nextLevel.floor}`);
   const routeError = routeResult && !routeResult.found
     ? describeRouteFailure(routeResult, {
       isWheelchairMode: routeRequest.wheelchair,
@@ -175,9 +241,12 @@ export default function NavigationPage() {
 
   /* ------------------------------ handlers ------------------------------ */
 
+  /** Shows the floor (and, on a campus, the building) a node is on. */
   const focusNodeFloor = useCallback((nodeId) => {
     const node = nodeById.get(nodeId);
-    if (node) setActiveFloor(node.floor);
+    if (!node) return;
+    if (node.building_id) setActiveBuildingId(node.building_id);
+    setActiveFloor(node.floor);
   }, [nodeById]);
 
   const handleStartChange = useCallback((nodeId) => {
@@ -218,7 +287,9 @@ export default function NavigationPage() {
   return (
     <div className="flex h-dvh flex-col bg-slate-100">
       <AppHeader
-        subtitle={buildingData?.building.building_name ?? ''}
+        subtitle={campusMode
+          ? `${site.campus.campus_name} · ${activeBuilding?.building.building_name ?? ''}`
+          : buildingData?.building.building_name ?? ''}
         isDemoData={buildingData?.source === 'mock'}
       />
 
@@ -254,7 +325,7 @@ export default function NavigationPage() {
           </div>
         )}
 
-        {buildingData && buildingData.floors.length === 0 && loadState.status !== 'error' && (
+        {!campusMode && buildingData && buildingData.floors.length === 0 && loadState.status !== 'error' && (
           <div role="status" className="mx-auto flex max-w-md flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
             <p className="text-lg font-semibold text-slate-900">
               {`${buildingData.building.building_name ?? 'This building'} has no floor maps yet.`}
@@ -263,9 +334,11 @@ export default function NavigationPage() {
           </div>
         )}
 
-        {buildingData && buildingData.floors.length > 0 && activeFloor !== null && loadState.status !== 'error' && (
+        {buildingData && loadState.status !== 'error'
+          && (campusMode || (buildingData.floors.length > 0 && activeFloor !== null)) && (
           <>
             <RoomSelector
+              qrStartNodeId={qrStartId}
               locations={locations}
               startNodeId={startNodeId}
               targetNodeId={targetNodeId}
@@ -276,14 +349,33 @@ export default function NavigationPage() {
               onWheelchairModeChange={handleWheelchairModeChange}
               onFindRoute={handleFindRoute}
               route={route}
-              routeFloorCount={new Set(routeFloors).size}
+              routeFloorCount={routeLevels.length > 0
+                ? new Set(routeLevels.map((level) => `${level.buildingId}#${level.floor}`)).size
+                : 0}
               routeError={routeError}
               onStepSelect={handleStepSelect}
             />
 
             <div className="relative min-w-0 flex-1">
-              <MapCanvas
-                floor={activeFloor}
+              {campusMode && (
+                <div className="pointer-events-none absolute left-3 top-3 z-20">
+                  <BuildingPicker
+                    buildings={campusBuildings}
+                    activeBuildingId={activeBuildingId}
+                    onBuildingChange={setActiveBuildingId}
+                    routeBuildingIds={routeBuildingIds}
+                  />
+                </div>
+              )}
+
+              {floorNumbers.length === 0 || activeFloor === null ? (
+                <div role="status" className="flex h-full items-center justify-center px-6 text-center text-slate-700">
+                  {`${activeBuilding?.building.building_name ?? 'This building'} has no floor maps yet.`}
+                </div>
+              ) : (
+                <MapCanvas
+                  buildingId={viewBuildingId}
+                  floor={activeFloor}
                 nodes={floorGraph.nodes}
                 edges={floorGraph.edges}
                 routePath={route?.path ?? []}
@@ -292,7 +384,8 @@ export default function NavigationPage() {
                 width={canvasSize.width}
                 height={canvasSize.height}
                 floorPlanImageUrl={floorPlan.src}
-              />
+                />
+              )}
 
               <FloorPicker
                 floors={floorNumbers}
@@ -301,15 +394,18 @@ export default function NavigationPage() {
                 routeFloors={routeFloors}
               />
 
-              {nextFloor !== null && (
-                <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center px-20">
+              {nextLevel && (
+                <div className={`pointer-events-none absolute inset-x-0 z-10 flex justify-center px-20 ${campusMode ? 'top-20' : 'top-3'}`}>
                   <button
                     type="button"
-                    onClick={() => setActiveFloor(nextFloor)}
+                    onClick={() => {
+                      if (nextLevel.buildingId) setActiveBuildingId(nextLevel.buildingId);
+                      setActiveFloor(nextLevel.floor);
+                    }}
                     className="pointer-events-auto flex min-h-12 items-center gap-2 rounded-full bg-blue-700 px-4 text-sm font-bold text-white shadow-lg hover:bg-blue-800 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-blue-900"
                   >
                     <ArrowUpDown aria-hidden="true" className="h-5 w-5" />
-                    {`Switch to Floor ${nextFloor}`}
+                    {nextLevelLabel}
                   </button>
                 </div>
               )}

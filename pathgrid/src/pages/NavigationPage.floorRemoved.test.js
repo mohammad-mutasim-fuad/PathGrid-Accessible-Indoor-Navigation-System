@@ -16,6 +16,8 @@ import { loadBuildingGraph, subscribeToMapUpdates } from '../services/dbService'
 jest.mock('../services/dbService', () => ({
   listBuildings: jest.fn(),
   loadBuildingGraph: jest.fn(),
+  // No campus: the page shows the building on its own.
+  loadCampusForBuilding: jest.fn(() => Promise.resolve(null)),
   subscribeToMapUpdates: jest.fn(),
 }));
 

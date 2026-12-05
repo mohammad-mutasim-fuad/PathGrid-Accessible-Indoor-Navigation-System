@@ -4,6 +4,8 @@ import {
   getCanvasSize,
   getFloorGraph,
   getNextRouteFloor,
+  getNextRouteLevel,
+  getRouteLevels,
   getPathSegmentsForFloor,
   getRouteFloors,
   getSelectableLocations,
@@ -178,5 +180,44 @@ describe('place details for visitors', () => {
   test('a hidden place can still be a QR start point', () => {
     const withStart = withQrStartLocation(getSelectableLocations(graph), graph, 'R2');
     expect(withStart.map((l) => l.id)).toContain('R2');
+  });
+});
+
+describe('campus levels', () => {
+  const a = (id, floor, building) => ({ id, floor, building_id: building, building_name: building === 'L' ? 'Library' : 'Eng' });
+  const path = [a('1', 1, 'E'), a('2', 2, 'E'), a('3', 2, 'E'), a('4', 1, 'L'), a('5', 1, 'L')];
+
+  test('levels and the next level follow buildings as well as floors', () => {
+    expect(getRouteLevels(path)).toEqual([
+      { buildingId: 'E', floor: 1, buildingName: 'Eng' },
+      { buildingId: 'E', floor: 2, buildingName: 'Eng' },
+      { buildingId: 'L', floor: 1, buildingName: 'Library' },
+    ]);
+    expect(getNextRouteLevel(path, 'E', 2)).toMatchObject({ buildingId: 'L', floor: 1 });
+    expect(getNextRouteLevel(path, 'L', 1)).toBeNull();
+    expect(getNextRouteLevel(path, 'X', 1)).toBeNull();
+    expect(getRouteFloors(path, 'E')).toEqual([1, 2]);
+    expect(getRouteFloors(path, 'L')).toEqual([1]);
+  });
+
+  test('floor graphs and drawable segments can be limited to one building', () => {
+    expect(getPathSegmentsForFloor(path, 1, 'L').map(([x, y]) => [x.id, y.id])).toEqual([['4', '5']]);
+    expect(getPathSegmentsForFloor(path, 1)).toHaveLength(1);
+    const graph = { nodes: path, edges: [{ source: '4', target: '5' }, { source: '1', target: '4' }] };
+    expect(getFloorGraph(graph, 1, 'L')).toEqual({ nodes: [path[3], path[4]], edges: [{ source: '4', target: '5' }] });
+  });
+
+  test('locations on a campus are grouped by building and floor', () => {
+    const graph = {
+      nodes: [
+        { ...a('R1', 1, 'L'), name: 'Reading Room', type: 'room' },
+        { ...a('R2', 2, 'E'), name: 'Lab', type: 'room' },
+      ],
+    };
+    const groups = groupLocationsByFloor(getSelectableLocations(graph));
+    expect(groups.map((g) => [g.label, g.locations.map((l) => l.name)])).toEqual([
+      ['Eng · Floor 2', ['Lab']],
+      ['Library · Floor 1', ['Reading Room']],
+    ]);
   });
 });

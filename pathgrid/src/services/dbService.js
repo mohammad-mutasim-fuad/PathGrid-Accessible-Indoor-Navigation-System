@@ -163,6 +163,29 @@ export const getCampus = async (campusId) => {
   return snap.exists() ? normalizeCampus(snap.id, snap.data()) : null;
 };
 
+/**
+ * Public: the routable campus a building belongs to, with every member
+ * building loaded ({ campus, buildings: [{ building, floors }] }), or null
+ * when the building is in no campus (or the campus has nothing to route
+ * across). Member buildings that fail to load are left out.
+ */
+export const loadCampusForBuilding = async (buildingId) => {
+  const campuses = await listCampuses();
+  const campus = campuses.find((c) => c.building_ids.includes(buildingId));
+  if (!campus || !(campus.building_ids.length > 1 || campus.connections.length > 0)) return null;
+  const loaded = await Promise.all(campus.building_ids.map(async (id) => {
+    try {
+      const { building, floors } = await loadBuildingGraph(id);
+      return { building, floors };
+    } catch (error) {
+      // eslint-disable-next-line no-console
+      console.warn(`[PathGrid] Campus building "${id}" could not be loaded.`, error);
+      return null;
+    }
+  }));
+  return { campus, buildings: loaded.filter(Boolean) };
+};
+
 /** Fields a campus document may contain (mirrors firestore.rules). */
 const CAMPUS_FIELDS = ['campus_id', 'campus_name', 'building_ids', 'connections'];
 

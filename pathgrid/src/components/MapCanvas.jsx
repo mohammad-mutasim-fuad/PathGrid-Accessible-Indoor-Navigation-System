@@ -30,6 +30,7 @@ export const ZoomButton = ({ label, onClick, children }) => (
  * @param {number} props.width - logical map width (node coordinate space)
  * @param {number} props.height - logical map height
  * @param {string} [props.floorPlanImageUrl] - optional blueprint drawn beneath the graph
+ * @param {string} [props.buildingId] - on a campus, the building being shown
  */
 export default function MapCanvas({
   floor,
@@ -41,13 +42,17 @@ export default function MapCanvas({
   width,
   height,
   floorPlanImageUrl = '',
+  buildingId,
 }) {
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
   const transformRef = useRef(null);
   const image = useFloorPlanImage(floorPlanImageUrl);
 
-  const routeSegments = useMemo(() => getPathSegmentsForFloor(routePath, floor), [routePath, floor]);
+  const routeSegments = useMemo(
+    () => getPathSegmentsForFloor(routePath, floor, buildingId),
+    [routePath, floor, buildingId],
+  );
 
   // Draw whenever the scene changes.
   useEffect(() => {
