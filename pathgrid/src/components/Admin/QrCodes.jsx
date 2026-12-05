@@ -18,6 +18,12 @@ import {
   QR_QUIET_ZONE,
   qrMatrixToSvgPath,
 } from '../../services/qrService';
+import { SELECTABLE_NODE_TYPES } from '../../services/routeUtils';
+
+const MODES = [
+  { id: 'start', label: 'You are here', help: 'Opens the map with this spot as the start point.' },
+  { id: 'to', label: 'Directions to', help: 'Opens the map with this place as the destination, e.g. on a poster.' },
+];
 
 const STATUS_RESET_MS = 2500;
 
@@ -86,6 +92,7 @@ export default function QrCodes() {
 
   const [selectedFloor, setSelectedFloor] = useState(null);
   const [selectedNodeId, setSelectedNodeId] = useState(null);
+  const [qrMode, setQrMode] = useState('start');
   const [copyState, setCopyState] = useState('idle');
   const [downloadState, setDownloadState] = useState({ status: 'idle', message: '' });
 
@@ -106,10 +113,13 @@ export default function QrCodes() {
   else if (floorNumbers.length > 0) [activeFloor] = floorNumbers;
 
   const activeFloorDoc = floorList.find((floor) => floor.floor_number === activeFloor);
-  const nodeOptions = useMemo(
-    () => getQrNodeOptions(activeFloorDoc?.graph_topology?.nodes),
-    [activeFloorDoc],
-  );
+  // "Directions to" codes need a place visitors can pick as a destination.
+  const nodeOptions = useMemo(() => {
+    const nodes = activeFloorDoc?.graph_topology?.nodes ?? [];
+    return getQrNodeOptions(qrMode === 'to'
+      ? nodes.filter((node) => SELECTABLE_NODE_TYPES.includes(node.type) && node.hidden !== true)
+      : nodes);
+  }, [activeFloorDoc, qrMode]);
   const activeNode = nodeOptions.find((node) => node.id === selectedNodeId) ?? nodeOptions[0] ?? null;
   const nodeGroups = useMemo(() => {
     const groups = new Map();
@@ -128,8 +138,9 @@ export default function QrCodes() {
       buildingId,
       floor: activeFloor,
       nodeId: activeNode.id,
+      mode: qrMode,
     });
-  }, [buildingId, activeFloor, activeNode]);
+  }, [buildingId, activeFloor, activeNode, qrMode]);
 
   const qr = useMemo(() => {
     if (!targetUrl) return { matrix: null, error: '' };
@@ -164,7 +175,7 @@ export default function QrCodes() {
 
   const handleDownload = async () => {
     if (!qr.matrix || !activeNode) return;
-    const filename = buildQrFilename(buildingId, activeFloor, activeNode.id);
+    const filename = buildQrFilename(buildingId, activeFloor, activeNode.id, qrMode);
     try {
       const canvas = document.createElement('canvas');
       if (!drawQrToCanvas(canvas, qr.matrix)) {
@@ -192,7 +203,7 @@ export default function QrCodes() {
     <div className="max-w-5xl">
       <PageHeader
         title="QR Codes"
-        description="Print QR codes for entrances, elevators and rooms. Scanning one opens the public map with that spot set as the start point."
+        description="Print QR codes for entrances, elevators and rooms: “you are here” codes set the start point, “directions to” codes set the destination."
       />
 
       {emptyMessage ? (
@@ -203,6 +214,34 @@ export default function QrCodes() {
         <Card title="QR Code Generator" icon={QrCode}>
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_auto]">
             <div className="min-w-0 space-y-4">
+              <fieldset>
+                <legend className="mb-1 text-sm font-medium text-slate-700">What the code does</legend>
+                <div className="flex flex-wrap gap-2">
+                  {MODES.map((option) => (
+                    <label
+                      key={option.id}
+                      className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm ${
+                        qrMode === option.id ? 'border-blue-700 bg-blue-50 font-semibold text-blue-900' : 'border-slate-300 text-slate-800'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="qr-mode"
+                        value={option.id}
+                        checked={qrMode === option.id}
+                        onChange={() => {
+                          setQrMode(option.id);
+                          setSelectedNodeId(null);
+                        }}
+                        className="accent-blue-700"
+                      />
+                      {option.label}
+                    </label>
+                  ))}
+                </div>
+                <p className="mt-1 text-xs text-slate-500">{MODES.find((m) => m.id === qrMode).help}</p>
+              </fieldset>
+
               <div>
                 <label htmlFor={floorSelectId} className="mb-1 block text-sm font-medium text-slate-700">Floor</label>
                 <select
@@ -220,10 +259,14 @@ export default function QrCodes() {
               </div>
 
               <div>
-                <label htmlFor={nodeSelectId} className="mb-1 block text-sm font-medium text-slate-700">Start location</label>
+                <label htmlFor={nodeSelectId} className="mb-1 block text-sm font-medium text-slate-700">
+                  {qrMode === 'to' ? 'Destination' : 'Start location'}
+                </label>
                 {nodeOptions.length === 0 ? (
                   <p role="status" className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-700">
-                    {`Floor ${activeFloor} has no entrances, elevators, stairs, ramps, rooms or restrooms yet. Add some in the Map Editor and save the floor.`}
+                    {qrMode === 'to'
+                      ? `Floor ${activeFloor} has no rooms, restrooms or entrances visitors can choose. Add some in the Map Editor and save the floor.`
+                      : `Floor ${activeFloor} has no entrances, elevators, stairs, ramps, rooms or restrooms yet. Add some in the Map Editor and save the floor.`}
                   </p>
                 ) : (
                   <select
@@ -283,9 +326,14 @@ export default function QrCodes() {
 
             {qr.matrix && activeNode && (
               <div className="flex flex-col items-center gap-3">
-                <QrPreview matrix={qr.matrix} label={`QR code for ${activeNode.name} on Floor ${activeFloor}`} />
+                <QrPreview
+                  matrix={qr.matrix}
+                  label={qrMode === 'to'
+                    ? `QR code with directions to ${activeNode.name} on Floor ${activeFloor}`
+                    : `QR code for ${activeNode.name} on Floor ${activeFloor}`}
+                />
                 <p className="max-w-64 text-center text-sm font-medium text-slate-800">
-                  {`${activeNode.name} · Floor ${activeFloor}`}
+                  {qrMode === 'to' ? `Directions to ${activeNode.name} · Floor ${activeFloor}` : `${activeNode.name} · Floor ${activeFloor}`}
                 </p>
                 <div className="flex flex-wrap justify-center gap-2">
                   <button type="button" onClick={handleDownload} className={BUTTON.primary}>

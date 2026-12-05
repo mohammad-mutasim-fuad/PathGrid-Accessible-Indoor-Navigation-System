@@ -37,7 +37,7 @@ beforeEach(() => {
 });
 
 describe('admin route protection', () => {
-  test.each(['/admin/dashboard', '/admin/editor', '/admin/qr-codes', '/admin/settings'])(
+  test.each(['/admin/dashboard', '/admin/editor', '/admin/campus', '/admin/qr-codes', '/admin/settings'])(
     '%s redirects signed-out visitors to /admin/login',
     async (path) => {
       renderAt(path);

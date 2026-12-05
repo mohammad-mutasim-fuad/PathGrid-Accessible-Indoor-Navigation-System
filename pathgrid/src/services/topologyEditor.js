@@ -6,13 +6,19 @@
 import {
   buildBuildingGraph, isVerticalNode, transitionGroupKey, validateTopology,
 } from './graphBuilder';
+import { computeEdgeWeight, isMeasuredWeight } from './distance';
+
+// Distance & scale helpers live in distance.js (shared with the public bundle);
+// re-exported here so editor code keeps a single import.
+export {
+  computeEdgeWeight, computeUnitsPerMeter, isMeasuredWeight, MAX_UNITS_PER_METER, MIN_UNITS_PER_METER, rescaleTopology,
+} from './distance';
 
 export const NODE_TYPES = Object.freeze(['room', 'corridor', 'entrance', 'restroom', 'elevator', 'stairs']);
 export const EDGE_TYPES = Object.freeze(['corridor', 'ramp', 'stairs', 'elevator']);
 export const TRANSITION_TYPES = Object.freeze(['elevator', 'stairs']);
 
 const HISTORY_LIMIT = 50;
-const DEFAULT_UNITS_PER_METER = 10;
 
 const ID_CODES = {
   room: 'ROOM',
@@ -54,11 +60,6 @@ export const nextTransitionId = (type, takenTransitionIds) => {
   return `${prefix}${n}`;
 };
 
-/** Edge weight in metres from node coordinates, rounded to 0.1 m. */
-export const computeEdgeWeight = (a, b, unitsPerMeter = DEFAULT_UNITS_PER_METER) => {
-  const scale = unitsPerMeter > 0 ? unitsPerMeter : DEFAULT_UNITS_PER_METER;
-  return Math.round((Math.hypot(a.x - b.x, a.y - b.y) / scale) * 10) / 10;
-};
 
 /* ------------------------------------------------------------------------- */
 /* Node construction                                                          */
@@ -108,7 +109,7 @@ export const createNode = ({ id, type, x, y, name, transitionId }) => {
 };
 
 /** Default edge type/accessibility derived from its endpoints. */
-const defaultEdgeProps = (a, b) => {
+export const defaultEdgeProps = (a, b) => {
   if (a.type === 'stairs' || b.type === 'stairs') return { type: 'stairs', is_accessible: false };
   return { type: 'corridor', is_accessible: true };
 };
@@ -150,17 +151,18 @@ const transform = (topology, action) => {
       const moved = updated.x !== current.x || updated.y !== current.y;
       const nextNodes = nodes.map((node) => (node.id === action.id ? updated : node));
       const nextNodeById = new Map(nextNodes.map((node) => [node.id, node]));
+      // Moving re-measures the node's edges, except distances typed in by hand
+      // (a weight that differs from the measured length before the move).
       const nextEdges = moved
-        ? edges.map((edge) => (edge.source === action.id || edge.target === action.id
-          ? {
+        ? edges.map((edge) => {
+          if (edge.source !== action.id && edge.target !== action.id) return edge;
+          const before = computeEdgeWeight(nodeById.get(edge.source), nodeById.get(edge.target), action.unitsPerMeter);
+          if (edge.weight !== undefined && !isMeasuredWeight(edge.weight, before)) return edge;
+          return {
             ...edge,
-            weight: computeEdgeWeight(
-              nextNodeById.get(edge.source),
-              nextNodeById.get(edge.target),
-              action.unitsPerMeter,
-            ),
-          }
-          : edge))
+            weight: computeEdgeWeight(nextNodeById.get(edge.source), nextNodeById.get(edge.target), action.unitsPerMeter),
+          };
+        })
         : edges;
       return { nodes: nextNodes, edges: nextEdges };
     }
@@ -205,6 +207,25 @@ const transform = (topology, action) => {
       return nextEdges.length === edges.length ? null : { nodes, edges: nextEdges };
     }
 
+    case 'applyDraft': {
+      // Optionally remove nodes (and their edges) first, then add the draft.
+      const remove = new Set(action.removeNodeIds ?? []);
+      const keptNodes = nodes.filter((node) => !remove.has(node.id));
+      const ids = new Set(keptNodes.map((node) => node.id));
+      const added = (action.nodes ?? []).filter((node) => node?.id && !ids.has(node.id));
+      added.forEach((node) => ids.add(node.id));
+      const removeEdges = action.removeEdges ?? [];
+      const keptEdges = edges.filter((edge) => !remove.has(edge.source) && !remove.has(edge.target)
+        && !removeEdges.some((gone) => connects(edge, gone.source, gone.target)));
+      const addedEdges = (action.edges ?? []).filter((edge) => ids.has(edge.source) && ids.has(edge.target)
+        && edge.source !== edge.target
+        && !keptEdges.some((existing) => connects(existing, edge.source, edge.target)));
+      if (remove.size === 0 && added.length === 0 && addedEdges.length === 0 && keptEdges.length === edges.length) {
+        return null;
+      }
+      return { nodes: [...keptNodes, ...added], edges: [...keptEdges, ...addedEdges] };
+    }
+
     default:
       return null;
   }
@@ -219,6 +240,7 @@ const transform = (topology, action) => {
  *   addEdge {source, target, unitsPerMeter}
  *   updateEdge {source, target, changes}
  *   deleteEdge {source, target}
+ *   applyDraft {nodes, edges, removeNodeIds?, removeEdges?} – one undo step for a whole scan
  *   undo / redo
  */
 export const editorReducer = (state, action) => {

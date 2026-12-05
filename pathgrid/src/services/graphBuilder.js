@@ -13,6 +13,24 @@ export const DEFAULT_TRANSITION_WEIGHTS = Object.freeze({
   stairs: 15,
 });
 
+/** Largest floor-change cost an admin may set, in metres-equivalent per floor. */
+export const MAX_TRANSITION_WEIGHT = 500;
+
+/**
+ * Checks admin-entered floor-change costs ({ elevator, stairs }, metres of
+ * walking each floor change is worth). Returns user-facing errors.
+ */
+export const validateTransitionWeights = (weights) => {
+  const errors = [];
+  ['elevator', 'stairs'].forEach((type) => {
+    const value = weights?.[type];
+    if (!Number.isFinite(value) || value <= 0 || value > MAX_TRANSITION_WEIGHT) {
+      errors.push(`The ${type === 'stairs' ? 'stairs' : 'elevator'} cost must be a number above 0 and at most ${MAX_TRANSITION_WEIGHT} m.`);
+    }
+  });
+  return errors;
+};
+
 /** Node types that connect floors. */
 export const VERTICAL_NODE_TYPES = Object.freeze(['stairs', 'elevator']);
 

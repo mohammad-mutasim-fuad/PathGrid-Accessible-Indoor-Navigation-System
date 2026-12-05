@@ -53,6 +53,8 @@ const seed = (building, floorNumbers) => {
   }));
 };
 
+const buildingUpdate = () => mockWrites.find((write) => write.op === 'update' && write.path === 'buildings/ENG_MAIN');
+
 describe('dbService.deleteFloor (live transaction)', () => {
   test('deletes the floor and updates total_floors and the map-updated flag', async () => {
     seed({ total_floors: 3, default_floor: 1 }, [1, 2, 3]);
@@ -63,6 +65,8 @@ describe('dbService.deleteFloor (live transaction)', () => {
 
     expect(mockWrites).toEqual([
       { op: 'delete', path: 'floors/ENG_MAIN_FL03' },
+      // Its floor plan image (if any) is deleted with it.
+      { op: 'delete', path: 'floor_plans/ENG_MAIN_FL03' },
       {
         op: 'update',
         path: 'buildings/ENG_MAIN',
@@ -74,13 +78,13 @@ describe('dbService.deleteFloor (live transaction)', () => {
   test('moves default_floor when the default floor is deleted', async () => {
     seed({ total_floors: 3, default_floor: 1 }, [1, 2, 3]);
     await deleteFloor('ENG_MAIN', 1);
-    expect(mockWrites[1].data).toMatchObject({ total_floors: 3, default_floor: 2 });
+    expect(buildingUpdate().data).toMatchObject({ total_floors: 3, default_floor: 2 });
   });
 
   test('only writes fields firestore.rules allows on buildings', async () => {
     seed({ total_floors: 2 }, [1, 2]);
     await deleteFloor('ENG_MAIN', 2);
-    expect(Object.keys(mockWrites[1].data).sort())
+    expect(Object.keys(buildingUpdate().data).sort())
       .toEqual(['default_floor', 'isMapUpdated', 'last_updated_timestamp', 'total_floors']);
   });
 

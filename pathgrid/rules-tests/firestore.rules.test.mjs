@@ -383,6 +383,7 @@ describe('Map Editor "Delete Floor" (dbService.deleteFloor transaction)', () => 
     await tx.get(doc(db, 'buildings/ENG_MAIN'));
     await tx.get(doc(db, `floors/${floorId}`));
     tx.delete(doc(db, `floors/${floorId}`));
+    tx.delete(doc(db, `floor_plans/${floorId}`));
     tx.update(doc(db, 'buildings/ENG_MAIN'), {
       isMapUpdated: true,
       last_updated_timestamp: '2026-11-25T08:00:00.000Z',
@@ -410,5 +411,175 @@ describe('Map Editor "Delete Floor" (dbService.deleteFloor transaction)', () => 
     await assertFails(deleteFloorTransaction(userDb(), 'ENG_MAIN_FL03', { total_floors: 2 }));
     await assertFails(deleteFloorTransaction(publicDb(), 'ENG_MAIN_FL03', { total_floors: 2 }));
     await assertFails(deleteDoc(doc(userDb(), 'floors/ENG_MAIN_FL03')));
+  });
+});
+
+describe('Floor plan images (dbService.saveFloorPlan / removeFloorPlan)', () => {
+  const PLAN = {
+    building_id: 'ENG_MAIN',
+    floor_number: 1,
+    mime_type: 'image/webp',
+    data: 'UklGRhYAAABXRUJQVlA4',
+    width: 1600,
+    height: 900,
+    updated_at: '2026-12-05T10:00:00.000Z',
+  };
+  const POINTER = 'firestore:floor_plans/ENG_MAIN_FL01#1764928800000';
+
+  /** The exact writes of dbService.saveFloorPlan, inside a transaction. */
+  const savePlanTransaction = (db, plan = PLAN, planId = 'ENG_MAIN_FL01') => runTransaction(db, async (tx) => {
+    await tx.get(doc(db, 'buildings/ENG_MAIN'));
+    await tx.get(doc(db, 'floors/ENG_MAIN_FL01'));
+    tx.set(doc(db, `floor_plans/${planId}`), plan);
+    tx.update(doc(db, 'floors/ENG_MAIN_FL01'), { floor_plan_image_url: POINTER });
+    tx.update(doc(db, 'buildings/ENG_MAIN'), {
+      canvas_width: 1600, canvas_height: 900, isMapUpdated: true, last_updated_timestamp: PLAN.updated_at,
+    });
+  });
+
+  test('an admin can store a plan, point the floor at it and grow the canvas', async () => {
+    await assertSucceeds(savePlanTransaction(listedAdminDb()));
+    await assertSucceeds(savePlanTransaction(claimAdminDb(), { ...PLAN, mime_type: 'image/jpeg' }));
+  });
+
+  test('anyone can read a stored plan (visitors need it to see the map)', async () => {
+    await assertSucceeds(savePlanTransaction(listedAdminDb()));
+    await assertSucceeds(getDoc(doc(publicDb(), 'floor_plans/ENG_MAIN_FL01')));
+  });
+
+  test('visitors and signed-in non-admins cannot store or delete plans', async () => {
+    await assertFails(savePlanTransaction(publicDb()));
+    await assertFails(savePlanTransaction(userDb()));
+    await assertSucceeds(savePlanTransaction(listedAdminDb()));
+    await assertFails(deleteDoc(doc(userDb(), 'floor_plans/ENG_MAIN_FL01')));
+  });
+
+  test('malformed plans are rejected', async () => {
+    const db = listedAdminDb();
+    const bad = [
+      { ...PLAN, mime_type: 'image/svg+xml' },
+      { ...PLAN, data: '' },
+      { ...PLAN, data: 'A'.repeat(950001) },
+      { ...PLAN, width: 0 },
+      { ...PLAN, height: 10001 },
+      { ...PLAN, width: 12.5 },
+      { ...PLAN, extra: true },
+    ];
+    // eslint-disable-next-line no-restricted-syntax
+    for (const plan of bad) {
+      // eslint-disable-next-line no-await-in-loop
+      await assertFails(setDoc(doc(db, 'floor_plans/ENG_MAIN_FL01'), plan));
+    }
+  });
+
+  test('a plan must use its floor id and belong to an existing floor', async () => {
+    const db = listedAdminDb();
+    await assertFails(setDoc(doc(db, 'floor_plans/ENG_MAIN_FL02'), PLAN));
+    await assertFails(setDoc(doc(db, 'floor_plans/ENG_MAIN_FL02'), { ...PLAN, floor_number: 2 }));
+    await assertSucceeds(setDoc(doc(db, 'floor_plans/ENG_MAIN_FL01'), PLAN));
+  });
+
+  test('replacing a plan keeps its identity fields', async () => {
+    const db = listedAdminDb();
+    await assertSucceeds(setDoc(doc(db, 'floor_plans/ENG_MAIN_FL01'), PLAN));
+    await assertSucceeds(setDoc(doc(db, 'floor_plans/ENG_MAIN_FL01'), { ...PLAN, width: 2000, data: 'QUJD' }));
+    await assertFails(updateDoc(doc(db, 'floor_plans/ENG_MAIN_FL01'), { building_id: 'OTHER' }));
+  });
+
+  test('an admin can remove a plan and clear the pointer (removeFloorPlan batch)', async () => {
+    await assertSucceeds(savePlanTransaction(listedAdminDb()));
+    const db = listedAdminDb();
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'floor_plans/ENG_MAIN_FL01'));
+    batch.update(doc(db, 'floors/ENG_MAIN_FL01'), { floor_plan_image_url: '' });
+    batch.update(doc(db, 'buildings/ENG_MAIN'), { isMapUpdated: true, last_updated_timestamp: PLAN.updated_at });
+    await assertSucceeds(batch.commit());
+  });
+});
+
+describe('Scale calibration (dbService.saveBuildingScale transaction)', () => {
+  const saveScale = (db, unitsPerMeter) => runTransaction(db, async (tx) => {
+    await tx.get(doc(db, 'buildings/ENG_MAIN'));
+    await tx.get(doc(db, 'floors/ENG_MAIN_FL01'));
+    tx.update(doc(db, 'floors/ENG_MAIN_FL01'), { graph_topology: FLOOR.graph_topology });
+    tx.update(doc(db, 'buildings/ENG_MAIN'), {
+      units_per_meter: unitsPerMeter, isMapUpdated: true, last_updated_timestamp: '2026-12-05T10:00:00.000Z',
+    });
+  });
+
+  test('an admin can set the scale and re-weight floors together', async () => {
+    await assertSucceeds(saveScale(listedAdminDb(), 34.333));
+  });
+
+  test('non-positive scales and non-admins are rejected', async () => {
+    await assertFails(saveScale(listedAdminDb(), 0));
+    await assertFails(saveScale(userDb(), 20));
+  });
+});
+
+describe('Floor change costs (dbService.saveTransitionWeights batch)', () => {
+  const saveWeights = (db, weights) => {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'buildings/ENG_MAIN'), {
+      transition_weights: weights, isMapUpdated: true, last_updated_timestamp: '2026-12-05T10:00:00.000Z',
+    });
+    return batch.commit();
+  };
+
+  test('an admin can set the elevator and stairs costs', async () => {
+    await assertSucceeds(saveWeights(listedAdminDb(), { elevator: 8, stairs: 40 }));
+  });
+
+  test('visitors and non-admins cannot, and the costs must be a map', async () => {
+    await assertFails(saveWeights(userDb(), { elevator: 8, stairs: 40 }));
+    await assertFails(saveWeights(publicDb(), { elevator: 8, stairs: 40 }));
+    await assertFails(saveWeights(listedAdminDb(), 'cheap'));
+  });
+});
+
+describe('Campuses (dbService.saveCampus / deleteCampus)', () => {
+  const CAMPUS = {
+    campus_id: 'MAIN_CAMPUS',
+    campus_name: 'Main Campus',
+    building_ids: ['ENG_MAIN', 'LIB'],
+    connections: [{
+      id: 'C1',
+      from: { building_id: 'ENG_MAIN', node_id: 'N101' },
+      to: { building_id: 'LIB', node_id: 'L1' },
+      distance_m: 120,
+      is_accessible: true,
+    }],
+    isMapUpdated: true,
+    last_updated_timestamp: '2026-12-05T10:00:00.000Z',
+  };
+  const save = (db, data = CAMPUS, id = 'MAIN_CAMPUS') => {
+    const batch = writeBatch(db);
+    batch.set(doc(db, `campuses/${id}`), data);
+    return batch.commit();
+  };
+
+  test('admins can create, replace and delete a campus; anyone can read it', async () => {
+    await assertSucceeds(save(listedAdminDb()));
+    await assertSucceeds(save(claimAdminDb(), { ...CAMPUS, campus_name: 'Main Campus (North)' }));
+    await assertSucceeds(getDoc(doc(publicDb(), 'campuses/MAIN_CAMPUS')));
+    await assertSucceeds(getDocs(collection(publicDb(), 'campuses')));
+    await assertSucceeds(deleteDoc(doc(listedAdminDb(), 'campuses/MAIN_CAMPUS')));
+  });
+
+  test('visitors and signed-in non-admins cannot write campuses', async () => {
+    await assertFails(save(publicDb()));
+    await assertFails(save(userDb()));
+    await assertSucceeds(save(listedAdminDb()));
+    await assertFails(deleteDoc(doc(userDb(), 'campuses/MAIN_CAMPUS')));
+  });
+
+  test('malformed campuses are rejected', async () => {
+    const db = listedAdminDb();
+    await assertFails(save(db, { ...CAMPUS, campus_id: 'OTHER' }));
+    await assertFails(save(db, { ...CAMPUS, campus_id: 'main' }, 'main'));
+    await assertFails(save(db, { ...CAMPUS, campus_name: '' }));
+    await assertFails(save(db, { ...CAMPUS, building_ids: 'ENG_MAIN' }));
+    await assertFails(save(db, { ...CAMPUS, connections: {} }));
+    await assertFails(save(db, { ...CAMPUS, extra: 1 }));
   });
 });

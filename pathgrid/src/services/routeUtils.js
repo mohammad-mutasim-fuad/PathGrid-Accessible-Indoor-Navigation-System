@@ -2,6 +2,7 @@
  * Pure helpers that adapt graph/route data for the public navigation UI.
  * Kept separate from React components so the logic is unit-testable.
  */
+import { categoryLabel, placeDisplayName } from './roomCategories';
 
 /** Node types a visitor can pick as a start point or destination. */
 export const SELECTABLE_NODE_TYPES = Object.freeze(['entrance', 'room', 'restroom']);
@@ -15,27 +16,48 @@ const DEFAULT_CANVAS_PADDING = 60;
 export const getSelectableLocations = (graph) => {
   if (!graph || !Array.isArray(graph.nodes)) return [];
   return graph.nodes
-    .filter((node) => SELECTABLE_NODE_TYPES.includes(node.type))
-    .map(({ id, name, floor, type, is_accessible: isAccessible }) => ({
-      id,
-      name: name ?? id,
-      floor,
-      type,
-      isAccessible: isAccessible !== false,
+    // Places an admin marked hidden (storage, plant rooms) stay routable but unlisted.
+    .filter((node) => SELECTABLE_NODE_TYPES.includes(node.type) && node.hidden !== true)
+    .map((node) => ({
+      id: node.id,
+      name: node.name ?? node.id,
+      label: placeDisplayName(node),
+      floor: node.floor,
+      type: node.type,
+      category: node.category ?? null,
+      roomNumber: node.room_number ?? null,
+      // Search fields (step 8).
+      categoryLabel: categoryLabel(node.category) || null,
+      department: node.department ?? null,
+      keywords: Array.isArray(node.keywords) ? node.keywords : [],
+      isAccessible: node.is_accessible !== false,
+      // Campus graphs only (see campusGraph.js).
+      ...(node.building_id ? { buildingId: node.building_id, buildingName: node.building_name ?? node.building_id } : {}),
     }))
-    .sort((a, b) => (a.floor - b.floor) || a.name.localeCompare(b.name));
+    .sort((a, b) => (a.buildingName ?? '').localeCompare(b.buildingName ?? '')
+      || (a.floor - b.floor) || a.label.localeCompare(b.label));
 };
 
-/** Groups locations by floor: [{ floor, locations: [...] }] in ascending order. */
+/**
+ * Groups locations by floor (and by building on a campus):
+ * [{ floor, buildingId?, label: "Floor 2" | "Library · Floor 2", locations }].
+ */
 export const groupLocationsByFloor = (locations) => {
   const groups = new Map();
   locations.forEach((location) => {
-    if (!groups.has(location.floor)) groups.set(location.floor, []);
-    groups.get(location.floor).push(location);
+    const key = JSON.stringify([location.buildingName ?? '', location.floor]);
+    if (!groups.has(key)) {
+      groups.set(key, {
+        floor: location.floor,
+        ...(location.buildingId ? { buildingId: location.buildingId, buildingName: location.buildingName } : {}),
+        label: location.buildingName ? `${location.buildingName} · Floor ${location.floor}` : `Floor ${location.floor}`,
+        locations: [],
+      });
+    }
+    groups.get(key).locations.push(location);
   });
-  return [...groups.entries()]
-    .sort(([a], [b]) => a - b)
-    .map(([floor, items]) => ({ floor, locations: items }));
+  return [...groups.values()]
+    .sort((a, b) => (a.buildingName ?? '').localeCompare(b.buildingName ?? '') || a.floor - b.floor);
 };
 
 /**
@@ -56,11 +78,14 @@ export const withQrStartLocation = (locations, graph, startNodeId) => {
     {
       id: node.id,
       name: node.name ?? node.id,
+      label: placeDisplayName(node),
       floor: node.floor,
       type: node.type,
+      category: node.category ?? null,
+      roomNumber: node.room_number ?? null,
       isAccessible: node.is_accessible !== false,
     },
-  ].sort((a, b) => (a.floor - b.floor) || a.name.localeCompare(b.name));
+  ].sort((a, b) => (a.floor - b.floor) || (a.label ?? a.name).localeCompare(b.label ?? b.name));
 };
 
 /**
@@ -69,7 +94,8 @@ export const withQrStartLocation = (locations, graph, startNodeId) => {
  * `startNode` spelling. A floor that is not a whole number (e.g. "2abc") is
  * ignored rather than partially parsed.
  * @param {string | URLSearchParams} search
- * @returns {{ buildingId: string|null, floor: number|null, startNodeId: string|null }}
+ * Destination links use `to` (or `destination`): `?building=LIB&to=LIB_R1`.
+ * @returns {{ buildingId: string|null, floor: number|null, startNodeId: string|null, targetNodeId: string|null }}
  */
 export const parseQrParams = (search) => {
   const params = search instanceof URLSearchParams ? search : new URLSearchParams(search ?? '');
@@ -83,16 +109,41 @@ export const parseQrParams = (search) => {
     buildingId: clean(params.get('building')),
     floor: floorValue,
     startNodeId: clean(params.get('start')) ?? clean(params.get('startNode')),
+    targetNodeId: clean(params.get('to')) ?? clean(params.get('destination')),
   };
+};
+
+/**
+ * Public map URL, e.g. https://site/?building=LIB&floor=1&start=N100&to=R7.
+ * Used for QR codes ("you are here" via start, "directions to" via to) and
+ * for sharing directions. Only the given parts are added.
+ */
+export const buildMapUrl = ({
+  origin, basePath = '', buildingId, floor, start, to,
+}) => {
+  if (!origin) throw new TypeError('origin is required.');
+  if (!buildingId) throw new TypeError('buildingId is required.');
+  const url = new URL(`${String(basePath).replace(/\/+$/, '')}/`, origin);
+  url.searchParams.set('building', buildingId);
+  if (Number.isInteger(floor)) url.searchParams.set('floor', String(floor));
+  if (start) url.searchParams.set('start', start);
+  if (to) url.searchParams.set('to', to);
+  return url.toString();
 };
 
 /** Fast id -> node lookup. */
 export const indexNodes = (graph) => new Map((graph?.nodes ?? []).map((node) => [node.id, node]));
 
-/** Floors visited by a route, in travel order, without repeats in a row. */
-export const getRouteFloors = (path) => {
+/** True when `node` is in `buildingId` (always true when no building is given). */
+const inBuilding = (node, buildingId) => buildingId === undefined || buildingId === null || node.building_id === buildingId;
+
+/**
+ * Floors visited by a route, in travel order, without repeats in a row.
+ * On a campus, pass `buildingId` to list only that building's floors.
+ */
+export const getRouteFloors = (path, buildingId) => {
   const floors = [];
-  (path ?? []).forEach((node) => {
+  (path ?? []).filter((node) => inBuilding(node, buildingId)).forEach((node) => {
     if (floors[floors.length - 1] !== node.floor) floors.push(node.floor);
   });
   return floors;
@@ -110,20 +161,50 @@ export const getNextRouteFloor = (path, activeFloor) => {
   return floors[index + 1];
 };
 
-/** Consecutive path node pairs that both lie on `floor` (drawable segments). */
-export const getPathSegmentsForFloor = (path, floor) => {
+/** Levels ({ buildingId, floor }) visited by a route, in order, without repeats in a row. */
+export const getRouteLevels = (path) => {
+  const levels = [];
+  (path ?? []).forEach((node) => {
+    const last = levels[levels.length - 1];
+    const buildingId = node.building_id ?? null;
+    if (!last || last.buildingId !== buildingId || last.floor !== node.floor) {
+      levels.push({ buildingId, floor: node.floor, buildingName: node.building_name ?? null });
+    }
+  });
+  return levels;
+};
+
+/**
+ * The level the route continues on after the one being viewed, or null when
+ * the route ends there or never visits it. Generalises getNextRouteFloor to
+ * campus routes that change building.
+ */
+export const getNextRouteLevel = (path, buildingId, floor) => {
+  const levels = getRouteLevels(path);
+  let index = -1;
+  levels.forEach((level, i) => {
+    if (level.buildingId === (buildingId ?? null) && level.floor === floor) index = i;
+  });
+  if (index === -1 || index === levels.length - 1) return null;
+  return levels[index + 1];
+};
+
+/** Consecutive path node pairs that both lie on `floor` (of `buildingId` on a campus). */
+export const getPathSegmentsForFloor = (path, floor, buildingId) => {
   const segments = [];
   for (let i = 0; i < (path?.length ?? 0) - 1; i += 1) {
-    if (path[i].floor === floor && path[i + 1].floor === floor) {
-      segments.push([path[i], path[i + 1]]);
+    const a = path[i];
+    const b = path[i + 1];
+    if (a.floor === floor && b.floor === floor && inBuilding(a, buildingId) && inBuilding(b, buildingId)) {
+      segments.push([a, b]);
     }
   }
   return segments;
 };
 
-/** Nodes and edges that belong to a single floor of the merged graph. */
-export const getFloorGraph = (graph, floor) => {
-  const nodes = (graph?.nodes ?? []).filter((node) => node.floor === floor);
+/** Nodes and edges that belong to a single floor (of `buildingId` on a campus). */
+export const getFloorGraph = (graph, floor, buildingId) => {
+  const nodes = (graph?.nodes ?? []).filter((node) => node.floor === floor && inBuilding(node, buildingId));
   const ids = new Set(nodes.map((node) => node.id));
   const edges = (graph?.edges ?? []).filter((edge) => ids.has(edge.source) && ids.has(edge.target));
   return { nodes, edges };

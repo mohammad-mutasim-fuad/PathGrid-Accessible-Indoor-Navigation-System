@@ -4,6 +4,7 @@
  * floors values.
  */
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import Settings from './Settings';
 import { useAdminData } from './AdminDataContext';
@@ -51,4 +52,41 @@ test('a minimal building (no optional fields) shows defaults', () => {
   expect(screen.getByText('Defaults')).toBeInTheDocument();
   expect(screen.getByText(/"ENG_MAIN" has no floors yet/)).toBeInTheDocument();
   expect(screen.queryByText(/No building yet/)).not.toBeInTheDocument();
+});
+
+describe('floor change cost', () => {
+  const building = {
+    building_id: 'ENG_MAIN', building_name: 'Engineering', transition_weights: { elevator: 10, stairs: 15 },
+  };
+
+  test('shows the current costs and saves new ones', async () => {
+    const saveTransitionWeights = jest.fn().mockResolvedValue();
+    renderWith({ building, floors: [], saveTransitionWeights });
+    const stairs = screen.getByLabelText('Stairs, per floor (m)');
+    expect(screen.getByLabelText('Elevator, per floor (m)')).toHaveValue(10);
+    expect(stairs).toHaveValue(15);
+    expect(screen.getByRole('button', { name: 'Save floor change costs' })).toBeDisabled();
+
+    userEvent.clear(stairs);
+    userEvent.type(stairs, '40');
+    userEvent.click(screen.getByRole('button', { name: 'Save floor change costs' }));
+    expect(saveTransitionWeights).toHaveBeenCalledWith({ elevator: 10, stairs: 40 });
+    expect(await screen.findByText(/Floor change costs saved\. Routes use them right away\./)).toBeInTheDocument();
+  });
+
+  test('invalid costs are explained and cannot be saved', () => {
+    renderWith({ building, floors: [], saveTransitionWeights: jest.fn() });
+    const elevator = screen.getByLabelText('Elevator, per floor (m)');
+    userEvent.clear(elevator);
+    userEvent.type(elevator, '0');
+    expect(screen.getByText(/The elevator cost must be a number above 0 and at most 500 m\./)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save floor change costs' })).toBeDisabled();
+    userEvent.clear(elevator);
+    expect(screen.getByText('Enter both costs.')).toBeInTheDocument();
+  });
+
+  test('defaults are shown when the building has no costs yet', () => {
+    renderWith({ building: { building_id: 'B' }, floors: [], saveTransitionWeights: jest.fn() });
+    expect(screen.getByLabelText('Stairs, per floor (m)')).toHaveValue(15);
+  });
 });

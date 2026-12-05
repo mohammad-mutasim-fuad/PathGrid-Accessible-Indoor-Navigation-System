@@ -77,6 +77,12 @@ const euclidean = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
 const getFloor = (node) => node.floor ?? node.floor_number ?? null;
 
+/** Building of a campus-graph node (undefined in single-building graphs). */
+const getBuilding = (node) => node.building_id;
+
+/** Same building (or both outside any campus) and same floor. */
+const sameLevel = (a, b) => getBuilding(a) === getBuilding(b) && getFloor(a) === getFloor(b);
+
 const isOutOfServiceElevator = (node) =>
   node.type === 'elevator' && node.out_of_service === true;
 
@@ -152,6 +158,9 @@ const computeHeuristicScale = (adjacency, nodeById) => {
     const from = nodeById.get(fromId);
     neighbours.forEach((weight, toId) => {
       const to = nodeById.get(toId);
+      // Buildings of a campus have unrelated coordinate systems: only edges
+      // within one building say anything about distance per map unit.
+      if (getBuilding(from) !== getBuilding(to)) return;
       // Vertical transitions (same x/y, different floors) carry no planar
       // distance and therefore don't constrain the scale.
       const distance = euclidean(from, to);
@@ -200,7 +209,9 @@ const TURN_TEXT = {
  * Each step describes the move from `fromNodeId` to `toNodeId`; the final
  * step is an `arrive` marker.
  */
-export const buildDirections = (path, adjacency) => {
+const buildingLabel = (node) => node.building_name ?? node.building_id;
+
+export const buildDirections = (path, adjacency, edgeInfo = new Map()) => {
   if (path.length === 0) return [];
 
   const steps = [];
@@ -209,13 +220,22 @@ export const buildDirections = (path, adjacency) => {
     const to = path[i + 1];
     const distance = adjacency.get(from.id).get(to.id);
     const prev = i > 0 ? path[i - 1] : null;
-    const floorChange = getFloor(from) !== getFloor(to);
-    const prevOnSameFloor = prev !== null && getFloor(prev) === getFloor(from);
+    const edge = edgeInfo.get(`${from.id}|${to.id}`);
+    const buildingChange = getBuilding(from) !== getBuilding(to);
+    const floorChange = !buildingChange && getFloor(from) !== getFloor(to);
+    const prevOnSameFloor = prev !== null && sameLevel(prev, from);
+    const via = edge?.description ? ` (${edge.description})` : '';
 
     let maneuver;
     let instruction;
 
-    if (floorChange) {
+    if (buildingChange) {
+      maneuver = 'change-building';
+      instruction = `Leave ${buildingLabel(from)} at ${labelOf(from)} and walk ${Math.round(distance)} m to ${buildingLabel(to)}, ${labelOf(to)}${via}`;
+    } else if (edge?.type === 'outdoor') {
+      maneuver = 'outdoor';
+      instruction = `Go outside at ${labelOf(from)} and walk ${Math.round(distance)} m to ${labelOf(to)}${via}`;
+    } else if (floorChange) {
       maneuver = 'change-floor';
       instruction = `Take ${labelOf(from)} to floor ${getFloor(to)}`;
     } else if (prev === null) {
@@ -299,7 +319,8 @@ export const findShortestPath = (
   const adjacency = buildAdjacency(nodes, edges, nodeById);
   const target = nodeById.get(targetNodeId);
   const scale = computeHeuristicScale(adjacency, nodeById);
-  const heuristic = (node) => scale * euclidean(node, target);
+  // Zero across buildings (unrelated coordinates) keeps A* admissible on campus graphs.
+  const heuristic = (node) => (getBuilding(node) === getBuilding(target) ? scale * euclidean(node, target) : 0);
 
   const gScore = new Map([[startNodeId, 0]]);
   const cameFrom = new Map();
@@ -316,11 +337,17 @@ export const findShortestPath = (
       for (let id = targetNodeId; id !== undefined; id = cameFrom.get(id)) {
         path.unshift(nodeById.get(id));
       }
+      // Edge details (type, description) for the directions, either direction.
+      const edgeInfo = new Map();
+      edges.forEach((edge) => {
+        edgeInfo.set(`${edge.source}|${edge.target}`, edge);
+        if (!edge.directed) edgeInfo.set(`${edge.target}|${edge.source}`, edge);
+      });
       return {
         found: true,
         path,
         totalDistance: gScore.get(targetNodeId),
-        directions: buildDirections(path, adjacency),
+        directions: buildDirections(path, adjacency, edgeInfo),
       };
     }
 
@@ -340,6 +367,23 @@ export const findShortestPath = (
   }
 
   return notFound('No route exists between the selected locations.');
+};
+
+/**
+ * The closest of several candidate targets by actual route length (e.g. the
+ * nearest restroom), or null when none is reachable. Runs one search per
+ * candidate, which is fine for the handful of restrooms/exits on a site.
+ *
+ * @returns {null | (ReturnType<typeof findShortestPath> & { targetNodeId: string })}
+ */
+export const findNearest = (graphData, startNodeId, candidateIds, isWheelchairModeActive = false) => {
+  let best = null;
+  (candidateIds ?? []).forEach((targetNodeId) => {
+    if (targetNodeId === startNodeId) return;
+    const result = findShortestPath(graphData, startNodeId, targetNodeId, isWheelchairModeActive);
+    if (result.found && (!best || result.totalDistance < best.totalDistance)) best = { ...result, targetNodeId };
+  });
+  return best;
 };
 
 export default findShortestPath;

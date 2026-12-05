@@ -4,7 +4,9 @@
 
 **Document Type:** System Architecture Specification
 
-**Tech Stack:** React.js, Firebase (Auth, Firestore, Cloud Storage, Hosting), HTML5 Canvas, Service Workers (PWA)
+**Tech Stack:** React.js, Firebase (Auth, Firestore, Hosting), HTML5 Canvas, Web Workers, Service Workers (PWA)
+
+> **Note (2026-12):** floor plan images are stored in Firestore (`floor_plans`, compressed in the browser) instead of Cloud Storage, so the project runs on the free Firebase plan. See Section 8 for the smart-mapping and campus extensions.
 
 **Primary Architecture Pattern:** Client-Side Heavy Serverless SPA (Single Page Application) with PWA Capabilities
 
@@ -83,7 +85,7 @@ LAYER 4: OFFLINE & DATA PERSISTENCE LAYER
 LAYER 5: BACKEND-AS-A-SERVICE (FIREBASE CLOUD)
 - Firebase Hosting: Serves static compiled React build files over HTTPS
 - Cloud Firestore: Stores packed JSON topological graph documents
-- Cloud Storage: Hosts 2D floorplan images (optimized WebP/JPEG)
+- Cloud Firestore `floor_plans`: 2D floorplan images (browser-compressed WebP/JPEG, ≤ 2400 px)
 =====================================================================================
 
 ```
@@ -163,7 +165,8 @@ LAYER 5: BACKEND-AS-A-SERVICE (FIREBASE CLOUD)
 [Upload New 2D Blueprint]             [Edit Existing Topology]
      │                                         │
      ▼                                         ▼
-[Upload Image to Cloud Storage]       [Click Canvas to Place Nodes/Edges]
+[Compress + store in floor_plans]     [Click Canvas to Place Nodes/Edges]
+[Scan plan -> review -> Accept]
      │                                         │
      └─────────────────┬───────────────────────┘
                        │
@@ -321,3 +324,49 @@ This architecture satisfies all operational constraints:
 3. **Accessibility First:** Supports client-side graph filtering for wheelchair safety without altering master database data.
 4. **Quota Safe:** JSON packaging keeps database reads well within Firebase's free operational tiers.
 5. **Production Ready:** Built with strict role separation, structured schemas, and dedicated hooks for SQA automated testing.
+
+---
+
+## 8. Smart Mapping & Campus Extensions (2026-12)
+
+Goal: an admin uploads a 2D floor plan, the system scans it, the admin names what was found, links floors and connects buildings; a newcomer scans a QR code and is guided to any room on the campus.
+
+```
+ADMIN (lazy-loaded /admin chunk)                       PUBLIC (main bundle)
+-------------------------------------------           ------------------------------------------
+Upload plan --> floorPlanService.prepareFloorPlan      NavigationPage
+  (canvas -> WebP, <= 900k base64)                       loadSite(building)
+      |                                                    |- loadBuildingGraph (as before)
+      v                                                    '- loadCampusForBuilding -> createCampusSite
+dbService.saveFloorPlan (transaction):                         (campusGraph: "<building>::<node>" ids,
+  floor_plans/{floorId}, floor pointer, canvas size             'outdoor' connection edges)
+      |                                                  RoomSelector + PlaceSearch + BuildingPicker
+Measure -> saveBuildingScale (re-weights all floors)    aStarEngine.findShortestPath / findNearest
+      |                                                    (heuristic = 0 across buildings)
+Scan --> Web Worker (planScanner):                       useFloorPlanSource: pointer -> data URL
+  walls/Otsu -> door closing -> regions ->
+  corridors (aspect) -> thinning -> graph;
+  doors/entrances via region growth
+      |
+scanDraft -> editor applyDraft (one undo step)
+Label queue / Node details (roomCategories)
+Suggested floor links (verticalLinks: shaft merges)
+Campus page (campusService) -> campuses/{id}
+```
+
+### Key decisions
+
+| Decision | Why |
+|---|---|
+| Floor plans in Firestore, not Cloud Storage | The project has no Storage bucket (Blaze plan needed). A compressed plan fits one document; reads are cached offline by the existing IndexedDB persistence. |
+| Versioned pointer in `floor_plan_image_url` | Floor documents keep their schema/rules; replacing a plan changes the floor, so open maps reload it. |
+| Scanner in a Web Worker, pure functions | Keeps the editor responsive; the pipeline is unit-tested on synthetic plans in Jest. The worker client is loaded on demand (it uses `import.meta`). |
+| Review-then-accept scans | Plans vary; nothing is added until the admin accepts, and one undo removes the whole scan. |
+| Campus as one document with a connections list | Simple, cheap to read, enough for routing; an outdoor site-map editor can come later. |
+| Namespaced campus node ids, zero cross-building heuristic | Node ids are unique only per building, and buildings have unrelated coordinates; a zero heuristic keeps A* admissible. |
+
+### Rules & tests
+
+* `firestore.rules` adds `floor_plans` (public read, validated admin writes tied to an existing floor) and `campuses` (public read, admin writes with id pattern and bounded sizes). Emulator tests: `npm run test:rules` (needs Java 21+).
+* Jest covers the scanner, drafts, labelling, link suggestions, campus graph/routing (including heuristic admissibility) and the admin/visitor flows.
+

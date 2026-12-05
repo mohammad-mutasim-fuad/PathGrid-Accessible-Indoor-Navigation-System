@@ -131,6 +131,41 @@ export function AdminDataProvider({ children }) {
     return { ...result, floors: fresh?.floors ?? [] };
   }, [repository, buildingId, refresh]);
 
+  /** Reads a stored floor plan by document id (from the current data source). */
+  const getFloorPlan = useCallback((docId) => repository.getFloorPlan(docId), [repository]);
+
+  /** Stores a prepared floor plan for `floorNumber`, then reloads the building. */
+  const uploadFloorPlan = useCallback(async (floorNumber, plan) => {
+    const result = await repository.saveFloorPlan(buildingId, floorNumber, plan);
+    await refresh();
+    return result;
+  }, [repository, buildingId, refresh]);
+
+  const removeFloorPlan = useCallback(async (floorNumber) => {
+    await repository.removeFloorPlan(buildingId, floorNumber);
+    await refresh();
+  }, [repository, buildingId, refresh]);
+
+  /** Sets the building scale and re-weights distances; resolves to { unitsPerMeter, rescaled, kept }. */
+  const setBuildingScale = useCallback(async (unitsPerMeter) => {
+    const result = await repository.saveBuildingScale(buildingId, unitsPerMeter);
+    await refresh();
+    return result;
+  }, [repository, buildingId, refresh]);
+
+  /** Saves the floor-change costs ({ elevator, stairs }), then reloads the building. */
+  const saveTransitionWeights = useCallback(async (weights) => {
+    await repository.saveTransitionWeights(buildingId, weights);
+    await refresh();
+  }, [repository, buildingId, refresh]);
+
+  /* Campuses (step 6): pages load what they need; nothing here is cached. */
+  const listCampuses = useCallback(() => repository.listCampuses(), [repository]);
+  const saveCampus = useCallback((campus) => repository.saveCampus(campus), [repository]);
+  const deleteCampus = useCallback((campusId) => repository.deleteCampus(campusId), [repository]);
+  /** Loads any building's { building, floors } (e.g. the other buildings of a campus). */
+  const loadBuilding = useCallback((id) => repository.loadBuilding(id), [repository]);
+
   /** Creates the next floor, reloads the building and resolves to the new floor number. */
   const addFloor = useCallback(async () => {
     const floorNumber = await repository.addFloor(buildingId);
@@ -171,9 +206,20 @@ export function AdminDataProvider({ children }) {
     seedSampleData,
     addFloor,
     deleteFloor,
+    getFloorPlan,
+    uploadFloorPlan,
+    removeFloorPlan,
+    setBuildingScale,
+    saveTransitionWeights,
+    listCampuses,
+    saveCampus,
+    deleteCampus,
+    loadBuilding,
   }), [
     repository.mode, buildings, buildingId, data, status, error, refresh, retry,
     setElevatorOutOfService, setEdgeOutOfService, saveFloorTopology, seedSampleData, addFloor, deleteFloor,
+    getFloorPlan, uploadFloorPlan, removeFloorPlan, setBuildingScale, saveTransitionWeights,
+    listCampuses, saveCampus, deleteCampus, loadBuilding,
   ]);
 
   return <AdminDataContext.Provider value={value}>{children}</AdminDataContext.Provider>;

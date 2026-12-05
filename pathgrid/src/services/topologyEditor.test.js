@@ -5,6 +5,8 @@ import {
   planVerticalLink,
   planVerticalUnlink,
   computeEdgeWeight,
+  computeUnitsPerMeter,
+  rescaleTopology,
   createNode,
   editorReducer,
   initEditorState,
@@ -14,6 +16,7 @@ import {
   typeChangeDefaults,
   validateFloorForBuilding,
 } from './topologyEditor';
+import { buildScanDraft, corridorNodeIds } from './scanDraft';
 import mockMapData from '../data/mockMapData.json';
 
 const node = (id, x, y, extra = {}) => ({
@@ -286,5 +289,132 @@ describe('cross-floor link planning', () => {
     const topology = { nodes: [elevator('E1', 'SHAFT')], edges: [] };
     expect(validateFloorForBuilding(others, 1, topology).join('\n'))
       .toMatch(/Elevators and stairs cannot share an id/);
+  });
+});
+
+describe('scale calibration', () => {
+  test('computeUnitsPerMeter turns a measured line into map units per metre', () => {
+    expect(computeUnitsPerMeter(412, 12)).toBe(34.333);
+    expect(computeUnitsPerMeter(100, 10)).toBe(10);
+  });
+
+  test('computeUnitsPerMeter rejects unusable measurements', () => {
+    expect(() => computeUnitsPerMeter(0, 5)).toThrow(/two different points/);
+    expect(() => computeUnitsPerMeter(100, 0)).toThrow(/real length/);
+    expect(() => computeUnitsPerMeter(100, Number.NaN)).toThrow(/real length/);
+    expect(() => computeUnitsPerMeter(1, 1000)).toThrow(/outside the supported range/);
+    expect(() => computeUnitsPerMeter(100000, 1)).toThrow(/outside the supported range/);
+  });
+
+  const topology = {
+    nodes: [
+      { id: 'A', x: 0, y: 0, type: 'corridor' },
+      { id: 'B', x: 300, y: 400, type: 'corridor' },
+      { id: 'C', x: 300, y: 0, type: 'room' },
+    ],
+    edges: [
+      { source: 'A', target: 'B', type: 'corridor', weight: 50 }, // auto at 10 u/m (500 units)
+      { source: 'A', target: 'C', type: 'corridor', weight: 99 }, // typed in by hand
+      { source: 'B', target: 'C', type: 'corridor' }, // no weight yet
+      { source: 'A', target: 'GONE', type: 'corridor', weight: 3 },
+    ],
+  };
+
+  test('rescaleTopology recomputes auto distances and keeps hand-entered ones', () => {
+    const result = rescaleTopology(topology, 10, 20);
+    expect(result.topology.edges.map((e) => e.weight)).toEqual([25, 99, 20, 3]);
+    expect(result).toMatchObject({ rescaled: 2, kept: 1 });
+    expect(result.topology.nodes).toBe(topology.nodes);
+    // Input is not mutated.
+    expect(topology.edges[0].weight).toBe(50);
+  });
+
+  test('rescaleTopology tolerates rounding and empty floors', () => {
+    const rounded = { nodes: topology.nodes, edges: [{ source: 'A', target: 'B', weight: 50.1 }] };
+    expect(rescaleTopology(rounded, 10, 5).topology.edges[0].weight).toBe(100);
+    expect(rescaleTopology(undefined, 10, 5)).toEqual({ topology: { nodes: [], edges: [] }, rescaled: 0, kept: 0 });
+    // Same scale: only the edge that had no weight yet gets one.
+    const same = rescaleTopology(topology, 10, 10);
+    expect(same.rescaled).toBe(1);
+    expect(same.topology.edges.map((e) => e.weight)).toEqual([50, 99, 40, 3]);
+  });
+});
+
+describe('scan drafts', () => {
+  const walkways = {
+    nodes: [{ x: 0, y: 0 }, { x: 300, y: 400 }, { x: 600, y: 400 }],
+    edges: [[0, 1], [1, 2], [2, 1], [1, 1], [0, 9]],
+  };
+
+  test('buildScanDraft creates corridor nodes with free ids and weighted edges', () => {
+    const draft = buildScanDraft({
+      scan: { walkways }, floorNumber: 2, takenIds: new Set(['F2_HALL_1']), unitsPerMeter: 10,
+    });
+    expect(draft.nodes.map((n) => [n.id, n.type, n.x, n.y])).toEqual([
+      ['F2_HALL_2', 'corridor', 0, 0], ['F2_HALL_3', 'corridor', 300, 400], ['F2_HALL_4', 'corridor', 600, 400],
+    ]);
+    expect(draft.nodes[0].name).toBe('Walkway point');
+    expect(draft.edges).toEqual([
+      { source: 'F2_HALL_2', target: 'F2_HALL_3', weight: 50, type: 'corridor', is_accessible: true },
+      { source: 'F2_HALL_3', target: 'F2_HALL_4', weight: 30, type: 'corridor', is_accessible: true },
+    ]);
+  });
+
+  test('buildScanDraft tolerates an empty scan', () => {
+    expect(buildScanDraft({ scan: {}, floorNumber: 1 })).toMatchObject({ nodes: [], edges: [], removeEdges: [] });
+  });
+
+  test('applyDraft adds a whole scan as one undo step', () => {
+    const start = initEditorState({ nodes: [node('R1', 0, 0, { type: 'room' })], edges: [] });
+    const draft = buildScanDraft({ scan: { walkways }, floorNumber: 1, takenIds: new Set(['R1']) });
+    const next = editorReducer(start, { type: 'applyDraft', ...draft });
+    expect(next.topology.nodes).toHaveLength(4);
+    expect(next.topology.edges).toHaveLength(2);
+    expect(editorReducer(next, { type: 'undo' }).topology).toEqual(start.topology);
+  });
+
+  test('applyDraft can replace existing corridor nodes and their edges', () => {
+    const topology = {
+      nodes: [node('R1', 0, 0, { type: 'room' }), node('H1', 10, 0), node('H2', 20, 0)],
+      edges: [{ source: 'R1', target: 'H1', weight: 1 }, { source: 'H1', target: 'H2', weight: 1 }],
+    };
+    expect(corridorNodeIds(topology)).toEqual(['H1', 'H2']);
+    const draft = buildScanDraft({ scan: { walkways }, floorNumber: 1, takenIds: new Set(['R1']) });
+    const next = editorReducer(initEditorState(topology), {
+      type: 'applyDraft', ...draft, removeNodeIds: corridorNodeIds(topology),
+    });
+    expect(next.topology.nodes.map((n) => n.id)).toEqual(['R1', 'F1_HALL_1', 'F1_HALL_2', 'F1_HALL_3']);
+    expect(next.topology.edges.every((e) => e.source !== 'H1' && e.target !== 'H1')).toBe(true);
+  });
+
+  test('applyDraft skips clashing ids, dangling and duplicate edges, and no-ops', () => {
+    const start = initEditorState({ nodes: [node('A', 0, 0), node('B', 5, 0)], edges: [{ source: 'A', target: 'B' }] });
+    const next = editorReducer(start, {
+      type: 'applyDraft',
+      nodes: [node('A', 99, 99), node('C', 9, 0)],
+      edges: [{ source: 'B', target: 'A' }, { source: 'C', target: 'Z' }, { source: 'B', target: 'C' }],
+    });
+    expect(next.topology.nodes.find((n) => n.id === 'A').x).toBe(0);
+    expect(next.topology.edges).toEqual([{ source: 'A', target: 'B' }, { source: 'B', target: 'C' }]);
+    expect(editorReducer(start, { type: 'applyDraft', nodes: [], edges: [] })).toBe(start);
+  });
+});
+
+describe('hand-entered distances', () => {
+  const start = () => initEditorState({
+    nodes: [node('A', 0, 0), node('B', 100, 0), node('C', 0, 100)],
+    edges: [
+      { source: 'A', target: 'B', weight: 10 }, // measured (100 units at 10/m)
+      { source: 'A', target: 'C', weight: 42 }, // typed in by hand
+    ],
+  });
+
+  test('moving a node re-measures measured edges but keeps typed-in distances', () => {
+    const moved = editorReducer(start(), {
+      type: 'updateNode', id: 'A', changes: { x: 0, y: 50 }, unitsPerMeter: 10,
+    });
+    const weight = (target) => moved.topology.edges.find((e) => e.target === target).weight;
+    expect(weight('B')).toBeCloseTo(11.2, 1);
+    expect(weight('C')).toBe(42);
   });
 });
