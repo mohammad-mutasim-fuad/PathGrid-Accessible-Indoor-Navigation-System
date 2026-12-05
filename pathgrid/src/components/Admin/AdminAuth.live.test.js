@@ -46,6 +46,7 @@ jest.mock('../../services/adminService', () => {
       setEdgeOutOfService: jest.fn(),
       saveFloorTopology: jest.fn(),
       addFloor: jest.fn(),
+      deleteFloor: jest.fn(),
     },
   };
 });
@@ -79,6 +80,7 @@ beforeEach(() => {
   liveAdminRepository.setEdgeOutOfService.mockImplementation(backingStore.setEdgeOutOfService);
   liveAdminRepository.saveFloorTopology.mockImplementation(backingStore.saveFloorTopology);
   liveAdminRepository.addFloor.mockImplementation(backingStore.addFloor);
+  liveAdminRepository.deleteFloor.mockImplementation(backingStore.deleteFloor);
 });
 
 describe('route protection with Firebase Auth', () => {
@@ -180,5 +182,23 @@ describe('Map Editor "Add Floor" with Firestore', () => {
     expect(screen.getByLabelText('Floor')).toHaveValue('1');
     expect(screen.getByRole('button', { name: 'Add Floor' })).toBeEnabled();
     expect(liveAdminRepository.addFloor).toHaveBeenCalledWith('ENG_MAIN');
+  });
+});
+
+describe('Map Editor "Delete Floor" with Firestore', () => {
+  test('a rejected deletion shows a clear error and keeps the floor', async () => {
+    mockAuthState(ADMIN);
+    const confirmSpy = jest.spyOn(window, 'confirm').mockReturnValue(true);
+    liveAdminRepository.deleteFloor.mockRejectedValueOnce(
+      Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' }),
+    );
+    renderAt('/admin/editor');
+    userEvent.click(await screen.findByRole('button', { name: 'Delete Floor' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Could not delete Floor 1\. Firestore rejected this change/);
+    expect(screen.getByLabelText('Floor')).toHaveValue('1');
+    expect(screen.getByRole('button', { name: 'Delete Floor' })).toBeEnabled();
+    expect(liveAdminRepository.deleteFloor).toHaveBeenCalledWith('ENG_MAIN', 1);
+    confirmSpy.mockRestore();
   });
 });

@@ -9,6 +9,7 @@
  */
 import {
   addFloor,
+  deleteFloor,
   getBuilding,
   getBuildingFloors,
   listBuildings,
@@ -19,7 +20,7 @@ import {
   setElevatorOutOfService,
 } from './dbService';
 import { applyEdgeOutOfService, applyElevatorOutOfService, applyLinkedNodeUpdates } from './topologyEditor';
-import { getNextFloorNumber } from './graphBuilder';
+import { getNextFloorNumber, planFloorDeletion } from './graphBuilder';
 import mockMapData from '../data/mockMapData.json';
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -92,6 +93,8 @@ export const liveAdminRepository = Object.freeze({
   seedSampleData: () => seedMockData(),
   /** Creates the next floor (empty graph) and updates total_floors. Resolves to its number. */
   addFloor: (buildingId) => addFloor(buildingId),
+  /** Deletes a floor and updates total_floors / default_floor atomically. */
+  deleteFloor: (buildingId, floorNumber) => deleteFloor(buildingId, floorNumber),
 });
 
 /**
@@ -193,6 +196,24 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
       if (!Number.isInteger(building.default_floor)) building.default_floor = 1;
       touch(building);
       return nextFloor;
+    },
+    /** Mirrors dbService.deleteFloor in memory. */
+    deleteFloor: async (buildingId, floorNumber) => {
+      const building = findBuilding(buildingId);
+      const floors = buildingFloors(buildingId);
+      const plan = planFloorDeletion({
+        floorNumbers: floors.map((floor) => floor.floor_number),
+        floorNumber,
+        building,
+      });
+      replaceFloors(buildingId, floors.filter((floor) => floor.floor_number !== floorNumber));
+      Object.assign(building, plan.buildingChanges);
+      touch(building);
+      return {
+        deletedFloor: floorNumber,
+        remainingFloors: plan.remainingFloors,
+        nextActiveFloor: plan.nextActiveFloor,
+      };
     },
     /** Restores the bundled sample building (mirrors the live seed). */
     seedSampleData: async () => {

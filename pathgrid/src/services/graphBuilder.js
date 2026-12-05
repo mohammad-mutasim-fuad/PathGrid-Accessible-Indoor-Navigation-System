@@ -54,6 +54,40 @@ export const getNextFloorNumber = (floorNumbers) => {
   return next;
 };
 
+/**
+ * Plans deleting `floorNumber` from a building with floors `floorNumbers`.
+ *
+ *  - total_floors becomes the highest remaining floor number, matching how
+ *    addFloor maintains it (max floor number, not a count).
+ *  - default_floor moves to the lowest remaining floor if it pointed at the
+ *    deleted floor (or was missing/invalid).
+ *  - nextActiveFloor is the nearest floor below, else the lowest remaining.
+ *
+ * Cross-floor links need no cleanup: they are shared transition_ids, so the
+ * floors above and below a deleted floor simply link to each other, and a
+ * node whose only partner was deleted becomes unlinked (no dangling refs).
+ *
+ * @returns {{ remainingFloors: number[], buildingChanges: object, nextActiveFloor: number }}
+ */
+export const planFloorDeletion = ({ floorNumbers, floorNumber, building }) => {
+  const existing = [...new Set((floorNumbers ?? []).filter((n) => Number.isInteger(n)))].sort((a, b) => a - b);
+  if (!existing.includes(floorNumber)) throw new Error(`Floor ${floorNumber} does not exist.`);
+  const remainingFloors = existing.filter((n) => n !== floorNumber);
+  if (remainingFloors.length === 0) {
+    throw new Error('A building must keep at least one floor. Add another floor before deleting this one.');
+  }
+
+  const buildingChanges = { total_floors: Math.max(...remainingFloors) };
+  const currentDefault = building?.default_floor;
+  if (!Number.isInteger(currentDefault) || !remainingFloors.includes(currentDefault)) {
+    [buildingChanges.default_floor] = remainingFloors;
+  }
+
+  const below = remainingFloors.filter((n) => n < floorNumber);
+  const nextActiveFloor = below.length > 0 ? below[below.length - 1] : remainingFloors[0];
+  return { remainingFloors, buildingChanges, nextActiveFloor };
+};
+
 /** Firestore document id for a floor, e.g. ("ENG_MAIN", 1) -> "ENG_MAIN_FL01". */
 export const floorDocId = (buildingId, floorNumber) => {
   if (!buildingId || typeof buildingId !== 'string') {

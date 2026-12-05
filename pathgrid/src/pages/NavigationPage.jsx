@@ -103,6 +103,22 @@ export default function NavigationPage() {
     [buildingData],
   );
   const floorGraph = useMemo(() => getFloorGraph(graph, activeFloor), [graph, activeFloor]);
+
+  // A facility update may delete floors or nodes (e.g. an admin deleted a
+  // floor): move off a vanished floor and drop selections that no longer exist.
+  useEffect(() => {
+    if (!buildingData || floorNumbers.length === 0) return;
+    if (activeFloor !== null && !floorNumbers.includes(activeFloor)) {
+      const defaultFloor = buildingData.building?.default_floor;
+      setActiveFloor(floorNumbers.includes(defaultFloor) ? defaultFloor : floorNumbers[0]);
+    }
+    const exists = (id) => !id || nodeById.has(id);
+    if (!exists(startNodeId)) setStartNodeId(null);
+    if (!exists(targetNodeId)) setTargetNodeId(null);
+    setRouteRequest((current) => (current && (!nodeById.has(current.start) || !nodeById.has(current.target))
+      ? null
+      : current));
+  }, [buildingData, floorNumbers, activeFloor, nodeById, startNodeId, targetNodeId]);
   const canvasSize = useMemo(
     () => getCanvasSize(buildingData?.building, graph?.nodes),
     [buildingData, graph],

@@ -280,3 +280,54 @@ describe('saveFloorTopology with cross-floor link updates', () => {
     expect((await repo.loadBuilding('ENG_MAIN')).floors).toEqual(before.floors);
   });
 });
+
+describe('deleteFloor', () => {
+  test('live deleteFloor delegates to dbService.deleteFloor', async () => {
+    const result = { deletedFloor: 2, remainingFloors: [1, 3], nextActiveFloor: 1 };
+    dbService.deleteFloor.mockResolvedValue(result);
+    await expect(liveAdminRepository.deleteFloor('ENG_MAIN', 2)).resolves.toEqual(result);
+    expect(dbService.deleteFloor).toHaveBeenCalledWith('ENG_MAIN', 2);
+  });
+
+  test('demo: deleting the top floor updates total_floors and leaves other floors intact', async () => {
+    const repo = createDemoAdminRepository();
+    const before = await repo.loadBuilding('ENG_MAIN');
+
+    await expect(repo.deleteFloor('ENG_MAIN', 3)).resolves.toEqual({
+      deletedFloor: 3, remainingFloors: [1, 2], nextActiveFloor: 2,
+    });
+
+    const { building, floors } = await repo.loadBuilding('ENG_MAIN');
+    expect(floors.map((f) => f.floor_number)).toEqual([1, 2]);
+    expect(floors).toEqual(before.floors.slice(0, 2));
+    expect(building).toMatchObject({ total_floors: 2, default_floor: 1, isMapUpdated: true });
+  });
+
+  test('demo: deleting the default floor moves default_floor', async () => {
+    const repo = createDemoAdminRepository();
+    await repo.deleteFloor('ENG_MAIN', 1);
+    expect((await repo.loadBuilding('ENG_MAIN')).building).toMatchObject({ total_floors: 3, default_floor: 2 });
+  });
+
+  test('demo: refuses to delete the last floor', async () => {
+    const repo = createDemoAdminRepository();
+    await repo.deleteFloor('ENG_MAIN', 3);
+    await repo.deleteFloor('ENG_MAIN', 2);
+    await expect(repo.deleteFloor('ENG_MAIN', 1)).rejects.toThrow(/must keep at least one floor/);
+    expect((await repo.loadBuilding('ENG_MAIN')).floors).toHaveLength(1);
+  });
+
+  test('demo: Add Floor after a deletion continues from the highest remaining floor', async () => {
+    const repo = createDemoAdminRepository();
+    await repo.deleteFloor('ENG_MAIN', 3);
+    await expect(repo.addFloor('ENG_MAIN')).resolves.toBe(3);
+    expect((await repo.loadBuilding('ENG_MAIN')).building.total_floors).toBe(3);
+  });
+
+  test('demo: the remaining floors still build into a valid graph', async () => {
+    const repo = createDemoAdminRepository();
+    await repo.deleteFloor('ENG_MAIN', 2);
+    const { floors } = await repo.loadBuilding('ENG_MAIN');
+    expect(() => buildBuildingGraph(floors)).not.toThrow();
+  });
+});

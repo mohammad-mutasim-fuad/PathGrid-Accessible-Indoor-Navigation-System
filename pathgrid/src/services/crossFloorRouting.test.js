@@ -8,6 +8,7 @@ import { findShortestPath } from './aStarEngine';
 import {
   applyLinkedNodeUpdates, planVerticalLink, planVerticalUnlink,
 } from './topologyEditor';
+import mockMapData from '../data/mockMapData.json';
 
 const corridor = (source, target, weight, extra = {}) => ({
   source, target, weight, type: 'corridor', is_accessible: true, ...extra,
@@ -163,3 +164,45 @@ describe('cross-floor routing through editor-made links', () => {
     expect(route(floors, true).found).toBe(false);
   });
 });
+
+describe('routing after a floor is deleted (sample building)', () => {
+  const floorsWithout = (deleted) => mockMapData.floors.filter((f) => f.floor_number !== deleted);
+
+  test('deleting the middle floor links the floors above and below directly', () => {
+    const graph = buildBuildingGraph(floorsWithout(2), mockMapData.buildings[0].transition_weights);
+
+    const vertical = graph.edges.filter((e) => e.transition_id);
+    expect(vertical.every((e) => graph.nodes.some((n) => n.id === e.source) && graph.nodes.some((n) => n.id === e.target)))
+      .toBe(true);
+    expect(vertical.find((e) => e.transition_id === 'ELEV_1')).toMatchObject({
+      source: 'F1_ELEV_1', target: 'F3_ELEV_1', weight: 20, is_accessible: true,
+    });
+    expect(vertical.find((e) => e.transition_id === 'STAIRS_A')).toMatchObject({
+      source: 'F1_STAIRS_A', target: 'F3_STAIRS_A', weight: 30, is_accessible: false,
+    });
+
+    const wheelchair = findShortestPath(graph, 'N100', 'N304', true);
+    expect(wheelchair.found).toBe(true);
+    expect(wheelchair.path.some((n) => n.type === 'stairs')).toBe(false);
+    expect(findShortestPath(graph, 'N100', 'N304', false).found).toBe(true);
+  });
+
+  test('deleting the top floor leaves no links pointing at it', () => {
+    const graph = buildBuildingGraph(floorsWithout(3));
+    const ids = new Set(graph.nodes.map((n) => n.id));
+    expect(graph.edges.every((e) => ids.has(e.source) && ids.has(e.target))).toBe(true);
+    expect(graph.nodes.some((n) => n.floor === 3)).toBe(false);
+    expect(findShortestPath(graph, 'N100', byName(graph, 'Lecture Hall 201'), true).found).toBe(true);
+  });
+
+  test('a node whose only partner was deleted is simply unlinked', () => {
+    const floors = floorsWithout(1).filter((f) => f.floor_number !== 3);
+    const graph = buildBuildingGraph(floors);
+    expect(graph.edges.some((e) => e.transition_id)).toBe(false);
+    expect(() => findShortestPath(graph, 'F2_HALL_1', 'F2_ELEV_1', true)).not.toThrow();
+  });
+});
+
+function byName(graph, name) {
+  return graph.nodes.find((n) => n.name === name).id;
+}

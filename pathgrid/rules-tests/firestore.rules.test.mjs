@@ -367,3 +367,48 @@ describe('Map Editor cross-floor link save (saveFloorTopology with linkedNodeUpd
     await assertFails(linkedSave(userDb()));
   });
 });
+
+describe('Map Editor "Delete Floor" (dbService.deleteFloor transaction)', () => {
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, 'floors/ENG_MAIN_FL02'), { ...FLOOR, floor_number: 2 });
+      await setDoc(doc(db, 'floors/ENG_MAIN_FL03'), { ...FLOOR, floor_number: 3 });
+      await updateDoc(doc(db, 'buildings/ENG_MAIN'), { total_floors: 3, default_floor: 1 });
+    });
+  });
+
+  /** The exact writes of dbService.deleteFloor, inside a transaction. */
+  const deleteFloorTransaction = (db, floorId, buildingChanges) => runTransaction(db, async (tx) => {
+    await tx.get(doc(db, 'buildings/ENG_MAIN'));
+    await tx.get(doc(db, `floors/${floorId}`));
+    tx.delete(doc(db, `floors/${floorId}`));
+    tx.update(doc(db, 'buildings/ENG_MAIN'), {
+      isMapUpdated: true,
+      last_updated_timestamp: '2026-11-25T08:00:00.000Z',
+      ...buildingChanges,
+    });
+  });
+
+  test('an admin can delete the top floor and lower total_floors', async () => {
+    await assertSucceeds(deleteFloorTransaction(listedAdminDb(), 'ENG_MAIN_FL03', { total_floors: 2 }));
+  });
+
+  test('an admin can delete the default floor and move default_floor', async () => {
+    await assertSucceeds(deleteFloorTransaction(claimAdminDb(), 'ENG_MAIN_FL01', { total_floors: 3, default_floor: 2 }));
+  });
+
+  test('the same writes also pass as a batch', async () => {
+    const db = listedAdminDb();
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'floors/ENG_MAIN_FL02'));
+    batch.update(doc(db, 'buildings/ENG_MAIN'), { total_floors: 3, isMapUpdated: true });
+    await assertSucceeds(batch.commit());
+  });
+
+  test('signed-in non-admins and visitors cannot delete floors', async () => {
+    await assertFails(deleteFloorTransaction(userDb(), 'ENG_MAIN_FL03', { total_floors: 2 }));
+    await assertFails(deleteFloorTransaction(publicDb(), 'ENG_MAIN_FL03', { total_floors: 2 }));
+    await assertFails(deleteDoc(doc(userDb(), 'floors/ENG_MAIN_FL03')));
+  });
+});

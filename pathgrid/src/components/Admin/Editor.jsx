@@ -407,7 +407,7 @@ function EdgePanel({
  */
 export default function Editor() {
   const {
-    building, floors, saveFloorTopology, addFloor, mode,
+    building, floors, saveFloorTopology, addFloor, deleteFloor, mode,
   } = useAdminData();
 
   // Real floor documents only. A building without floors shows an unsaved
@@ -433,6 +433,8 @@ export default function Editor() {
   const [addFloorState, setAddFloorState] = useState({ status: 'idle', message: '' });
   // A ref (not just state) so two rapid clicks cannot both start a request.
   const addingFloorRef = useRef(false);
+  const [deleteFloorState, setDeleteFloorState] = useState({ status: 'idle', message: '' });
+  const deletingFloorRef = useRef(false);
   const [validationErrors, setValidationErrors] = useState([]);
   const [saveState, setSaveState] = useState({ status: 'idle', message: '' });
 
@@ -685,17 +687,19 @@ export default function Editor() {
     if (dirty && !window.confirm(`Discard unsaved changes on floor ${floorNumber}?`)) return;
     switchToFloor(next, floors.find((f) => f.floor_number === next)?.graph_topology);
     setAddFloorState({ status: 'idle', message: '' });
+    setDeleteFloorState({ status: 'idle', message: '' });
     clearTransient();
   };
 
   const handleAddFloor = async () => {
-    if (addingFloorRef.current) return;
+    if (addingFloorRef.current || deletingFloorRef.current) return;
     if (dirty
       // eslint-disable-next-line no-alert
       && !window.confirm(`Floor ${floorNumber} has unsaved changes. Discard them and add a new floor?`)) {
       return;
     }
     addingFloorRef.current = true;
+    setDeleteFloorState({ status: 'idle', message: '' });
     setAddFloorState({ status: 'adding', message: '' });
     try {
       const newFloor = await addFloor();
@@ -709,6 +713,53 @@ export default function Editor() {
       addingFloorRef.current = false;
     }
   };
+
+  const handleDeleteFloor = async () => {
+    if (deletingFloorRef.current || addingFloorRef.current) return;
+    const target = floorNumber;
+    if (floors.length <= 1 || !floorExists(target)) return;
+
+    const saved = floors.find((f) => f.floor_number === target)?.graph_topology ?? EMPTY_TOPOLOGY;
+    const linkedCount = saved.nodes.filter((n) => findLinkedNodes(floors, target, n).length > 0).length;
+    const lines = [
+      `Delete Floor ${target}?`,
+      '',
+      `All ${saved.nodes.length} nodes and ${saved.edges.length} connections on Floor ${target} will be permanently deleted.`,
+    ];
+    if (linkedCount > 0) {
+      lines.push(`${linkedCount} staircase/elevator link${linkedCount === 1 ? '' : 's'} to other floors will be removed.`);
+    }
+    if (dirty) lines.push(`Your unsaved changes on Floor ${target} will also be discarded.`);
+    lines.push('', 'This cannot be undone.');
+    // eslint-disable-next-line no-alert
+    if (!window.confirm(lines.join('\n'))) return;
+
+    deletingFloorRef.current = true;
+    setAddFloorState({ status: 'idle', message: '' });
+    setDeleteFloorState({ status: 'deleting', message: '' });
+    try {
+      const result = await deleteFloor(target);
+      const next = result.nextActiveFloor;
+      // Load the remaining floor's freshly reloaded graph in the same update.
+      switchToFloor(next, result.floors.find((f) => f.floor_number === next)?.graph_topology);
+      clearTransient();
+      setDeleteFloorState({ status: 'deleted', message: `Floor ${target} deleted. Now editing Floor ${next}.` });
+    } catch (error) {
+      setDeleteFloorState({
+        status: 'error',
+        message: `Could not delete Floor ${target}. ${describeFirestoreError(error)}`,
+      });
+    } finally {
+      deletingFloorRef.current = false;
+    }
+  };
+
+  const floorOperationBusy = addFloorState.status === 'adding'
+    || deleteFloorState.status === 'deleting'
+    || saveState.status === 'saving';
+  let deleteFloorBlockedReason = '';
+  if (floors.length <= 1) deleteFloorBlockedReason = 'A building must keep at least one floor.';
+  else if (!floorExists(floorNumber)) deleteFloorBlockedReason = 'This floor has not been saved yet.';
 
   const discard = () => {
     dispatch({ type: 'reset', topology: savedTopology });
@@ -808,7 +859,7 @@ export default function Editor() {
             <button
               type="button"
               onClick={save}
-              disabled={!dirty || saveState.status === 'saving'}
+              disabled={!dirty || floorOperationBusy}
               className={BUTTON.primary}
             >
               <Save aria-hidden="true" className="h-4 w-4" />
@@ -829,7 +880,7 @@ export default function Editor() {
               id="editor-floor"
               value={floorNumber}
               onChange={(event) => changeFloor(Number(event.target.value))}
-              disabled={addFloorState.status === 'adding'}
+              disabled={floorOperationBusy}
               className={`${INPUT} w-36`}
             >
               {floorNumbers.map((n) => (
@@ -839,7 +890,7 @@ export default function Editor() {
             <button
               type="button"
               onClick={handleAddFloor}
-              disabled={addFloorState.status === 'adding'}
+              disabled={floorOperationBusy}
               aria-busy={addFloorState.status === 'adding'}
               title="Create the next floor above the highest existing one"
               className={`${BUTTON.secondary} h-10 shrink-0`}
@@ -848,6 +899,19 @@ export default function Editor() {
                 ? <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />
                 : <Plus aria-hidden="true" className="h-4 w-4" />}
               {addFloorState.status === 'adding' ? 'Adding floor…' : 'Add Floor'}
+            </button>
+            <button
+              type="button"
+              onClick={handleDeleteFloor}
+              disabled={floorOperationBusy || Boolean(deleteFloorBlockedReason)}
+              aria-busy={deleteFloorState.status === 'deleting'}
+              title={deleteFloorBlockedReason || `Permanently delete Floor ${floorNumber}`}
+              className={`${BUTTON.secondary} h-10 shrink-0 text-red-800 hover:bg-red-50`}
+            >
+              {deleteFloorState.status === 'deleting'
+                ? <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />
+                : <Trash aria-hidden="true" className="h-4 w-4" />}
+              {deleteFloorState.status === 'deleting' ? 'Deleting floor…' : 'Delete Floor'}
             </button>
           </div>
         </div>
@@ -934,6 +998,12 @@ export default function Editor() {
       )}
       {addFloorState.status === 'error' && (
         <div className="-mt-2 mb-4"><ErrorNotice message={addFloorState.message} /></div>
+      )}
+      {deleteFloorState.status === 'deleted' && (
+        <p role="status" className="-mt-2 mb-4 text-sm font-medium text-emerald-800">{deleteFloorState.message}</p>
+      )}
+      {deleteFloorState.status === 'error' && (
+        <div className="-mt-2 mb-4"><ErrorNotice message={deleteFloorState.message} /></div>
       )}
 
       {/* Fixed-height workspace: the canvas never resizes when the side panel grows. */}
