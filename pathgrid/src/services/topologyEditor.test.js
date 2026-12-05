@@ -6,8 +6,6 @@ import {
   planVerticalUnlink,
   computeEdgeWeight,
   computeUnitsPerMeter,
-  buildScanDraft,
-  corridorNodeIds,
   rescaleTopology,
   createNode,
   editorReducer,
@@ -18,6 +16,7 @@ import {
   typeChangeDefaults,
   validateFloorForBuilding,
 } from './topologyEditor';
+import { buildScanDraft, corridorNodeIds } from './scanDraft';
 import mockMapData from '../data/mockMapData.json';
 
 const node = (id, x, y, extra = {}) => ({
@@ -349,7 +348,7 @@ describe('scan drafts', () => {
 
   test('buildScanDraft creates corridor nodes with free ids and weighted edges', () => {
     const draft = buildScanDraft({
-      walkways, floorNumber: 2, takenIds: new Set(['F2_HALL_1']), unitsPerMeter: 10,
+      scan: { walkways }, floorNumber: 2, takenIds: new Set(['F2_HALL_1']), unitsPerMeter: 10,
     });
     expect(draft.nodes.map((n) => [n.id, n.type, n.x, n.y])).toEqual([
       ['F2_HALL_2', 'corridor', 0, 0], ['F2_HALL_3', 'corridor', 300, 400], ['F2_HALL_4', 'corridor', 600, 400],
@@ -362,12 +361,12 @@ describe('scan drafts', () => {
   });
 
   test('buildScanDraft tolerates an empty scan', () => {
-    expect(buildScanDraft({ walkways: undefined, floorNumber: 1 })).toEqual({ nodes: [], edges: [] });
+    expect(buildScanDraft({ scan: {}, floorNumber: 1 })).toMatchObject({ nodes: [], edges: [], removeEdges: [] });
   });
 
   test('applyDraft adds a whole scan as one undo step', () => {
     const start = initEditorState({ nodes: [node('R1', 0, 0, { type: 'room' })], edges: [] });
-    const draft = buildScanDraft({ walkways, floorNumber: 1, takenIds: new Set(['R1']) });
+    const draft = buildScanDraft({ scan: { walkways }, floorNumber: 1, takenIds: new Set(['R1']) });
     const next = editorReducer(start, { type: 'applyDraft', ...draft });
     expect(next.topology.nodes).toHaveLength(4);
     expect(next.topology.edges).toHaveLength(2);
@@ -380,7 +379,7 @@ describe('scan drafts', () => {
       edges: [{ source: 'R1', target: 'H1', weight: 1 }, { source: 'H1', target: 'H2', weight: 1 }],
     };
     expect(corridorNodeIds(topology)).toEqual(['H1', 'H2']);
-    const draft = buildScanDraft({ walkways, floorNumber: 1, takenIds: new Set(['R1']) });
+    const draft = buildScanDraft({ scan: { walkways }, floorNumber: 1, takenIds: new Set(['R1']) });
     const next = editorReducer(initEditorState(topology), {
       type: 'applyDraft', ...draft, removeNodeIds: corridorNodeIds(topology),
     });

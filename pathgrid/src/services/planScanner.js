@@ -569,6 +569,112 @@ export const joinNearbyPieces = ({ nodes, edges }, maxDistance) => {
 };
 
 /* ------------------------------------------------------------------------- */
+/* Doors                                                                      */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * Finds doorways between regions: every seed region grows through open
+ * (non-wall) pixels until it meets a neighbouring region. Walls block the
+ * growth everywhere except at openings, so the pixels where two regions
+ * meet lie in the doorway between them.
+ *
+ * @param {Int32Array} seeds - region id per pixel, -1 where unassigned;
+ *   OUTSIDE (-2) marks space outside the building, which grows like a region
+ *   so rooms cannot "meet" around the outside of the building
+ * @param {Uint8Array} walls - 1 = wall
+ * @returns {{ a: number, b: number, x: number, y: number, size: number }[]}
+ *   one door per pair of regions (the largest opening), a < b, in pixels
+ */
+export const OUTSIDE = -2;
+
+export const findDoors = (seeds, walls, w, h) => {
+  const territory = Int32Array.from(seeds);
+  const queue = new Int32Array(w * h);
+  let head = 0;
+  let tail = 0;
+  for (let i = 0; i < territory.length; i += 1) {
+    if (territory[i] !== -1) {
+      queue[tail] = i;
+      tail += 1;
+    }
+  }
+  while (head < tail) {
+    const i = queue[head];
+    head += 1;
+    const x = i % w;
+    const neighbours = [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i >= w ? i - w : -1, i + w < w * h ? i + w : -1];
+    for (let k = 0; k < 4; k += 1) {
+      const j = neighbours[k];
+      if (j !== -1 && territory[j] === -1 && !walls[j]) {
+        territory[j] = territory[i];
+        queue[tail] = j;
+        tail += 1;
+      }
+    }
+  }
+
+  // Boundary pixels between two territories, grouped by region pair.
+  const pairs = new Map();
+  const record = (a, b, x, y) => {
+    const key = a < b ? `${a}:${b}` : `${b}:${a}`;
+    if (!pairs.has(key)) pairs.set(key, { a: Math.min(a, b), b: Math.max(a, b), points: [] });
+    pairs.get(key).points.push([x, y]);
+  };
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      const i = y * w + x;
+      const a = territory[i];
+      if (a !== -1) {
+        if (x < w - 1 && territory[i + 1] !== -1 && territory[i + 1] !== a) record(a, territory[i + 1], x + 0.5, y);
+        if (y < h - 1 && territory[i + w] !== -1 && territory[i + w] !== a) record(a, territory[i + w], x, y + 0.5);
+      }
+    }
+  }
+
+  // A pair may share several openings: keep the largest connected cluster.
+  const doors = [];
+  pairs.forEach(({ a, b, points }) => {
+    const cluster = new Int32Array(points.length).fill(-1);
+    const sizes = [];
+    points.forEach((_, start) => {
+      if (cluster[start] !== -1) return;
+      const id = sizes.length;
+      const stack = [start];
+      cluster[start] = id;
+      let size = 0;
+      while (stack.length > 0) {
+        const p = stack.pop();
+        size += 1;
+        for (let q = 0; q < points.length; q += 1) {
+          if (cluster[q] === -1
+            && Math.abs(points[q][0] - points[p][0]) <= 1.5
+            && Math.abs(points[q][1] - points[p][1]) <= 1.5) {
+            cluster[q] = id;
+            stack.push(q);
+          }
+        }
+      }
+      sizes.push(size);
+    });
+    const best = sizes.indexOf(Math.max(...sizes));
+    let sx = 0;
+    let sy = 0;
+    let n = 0;
+    points.forEach(([x, y], k) => {
+      if (cluster[k] === best) {
+        sx += x;
+        sy += y;
+        n += 1;
+      }
+    });
+    doors.push({
+      a, b, x: sx / n, y: sy / n, size: n,
+    });
+  });
+  return doors;
+};
+
+/* ------------------------------------------------------------------------- */
 /* Full scan                                                                  */
 /* ------------------------------------------------------------------------- */
 
@@ -579,7 +685,8 @@ export const joinNearbyPieces = ({ nodes, edges }, maxDistance) => {
  * @param {Partial<typeof DEFAULT_SCAN_OPTIONS>} [options]
  * @returns {{
  *   walkways: { nodes: {x, y}[], edges: [number, number][] },
- *   rooms: { x: number, y: number, area: number, bbox: {x, y, width, height} }[],
+ *   rooms: { x, y, area, bbox: {x, y, width, height}, doors: { x, y, to: 'corridor'|number }[] }[],
+ *   entrances: { x, y, into: 'corridor'|number }[],  // openings to the outside
  *   stats: object,
  * }}
  */
@@ -611,8 +718,10 @@ export const scanFloorPlan = (image, options = {}) => {
   const minArea = (doorRadius * 4) ** 2;
   const corridorIds = new Set();
   const rooms = [];
+  const keptIds = new Set();
   components.forEach((component) => {
     if (component.touchesBorder || component.area < minArea) return;
+    keptIds.add(component.id);
     // Pole of inaccessibility: the pixel farthest from any wall (always inside).
     let maxDistance = 0;
     let pole = 0;
@@ -634,6 +743,7 @@ export const scanFloorPlan = (image, options = {}) => {
       corridorIds.add(component.id);
     } else {
       rooms.push({
+        componentId: component.id,
         x: toPlan(pole % w),
         y: toPlan(Math.floor(pole / w)),
         area: component.area * factor * factor,
@@ -666,18 +776,47 @@ export const scanFloorPlan = (image, options = {}) => {
   const merged = mergeCloseNodes(segments, Math.max(2, doorRadius));
   const joined = joinNearbyPieces(merged, doorRadius * 2 + meanHalfWidth * 2 + 2);
 
+  // Doors: where each room meets a corridor, another room or the outside.
+  const outsideIds = new Set(components.filter((c) => c.touchesBorder).map((c) => c.id));
+  const seeds = new Int32Array(w * h).fill(-1);
+  for (let i = 0; i < labels.length; i += 1) {
+    if (labels[i] === -1) continue; // eslint-disable-line no-continue
+    if (keptIds.has(labels[i])) seeds[i] = labels[i];
+    else if (outsideIds.has(labels[i])) seeds[i] = OUTSIDE;
+  }
+  const entrances = [];
+  const roomIndexByComponent = new Map(rooms.map((room, index) => [room.componentId, index]));
+  const roomDoors = rooms.map(() => []);
+  findDoors(seeds, walls, w, h).forEach((door) => {
+    const point = { x: toPlan(door.x), y: toPlan(door.y) };
+    if (door.a === OUTSIDE) {
+      if (corridorIds.has(door.b) || roomIndexByComponent.has(door.b)) {
+        entrances.push({ ...point, into: corridorIds.has(door.b) ? 'corridor' : roomIndexByComponent.get(door.b) });
+      }
+      return;
+    }
+    [[door.a, door.b], [door.b, door.a]].forEach(([own, other]) => {
+      const index = roomIndexByComponent.get(own);
+      if (index === undefined) return;
+      if (corridorIds.has(other)) roomDoors[index].push({ ...point, to: 'corridor' });
+      else if (roomIndexByComponent.has(other)) roomDoors[index].push({ ...point, to: roomIndexByComponent.get(other) });
+    });
+  });
+
   return {
     walkways: {
       nodes: joined.nodes.map((node) => ({ x: toPlan(node.x), y: toPlan(node.y) })),
       edges: joined.edges,
     },
-    rooms,
+    rooms: rooms.map(({ componentId, ...room }, index) => ({ ...room, doors: roomDoors[index] })),
+    entrances,
     stats: {
       threshold: wallThreshold,
       factor,
       scanWidth: w,
       scanHeight: h,
       doorGap: Math.round(doorGap),
+      corridorHalfWidth: Math.round(meanHalfWidth * factor),
       corridorRegions: corridorIds.size,
       roomRegions: rooms.length,
       ms: Date.now() - started,

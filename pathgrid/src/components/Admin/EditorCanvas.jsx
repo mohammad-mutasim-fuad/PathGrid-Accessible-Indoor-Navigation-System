@@ -98,8 +98,18 @@ const drawDraft = (ctx, draft, mapSize) => {
   ctx.setLineDash([]);
   draft.nodes.forEach((node) => {
     ctx.beginPath();
-    ctx.arc(node.x, node.y, 6 * unit, 0, Math.PI * 2);
-    ctx.fill();
+    if (node.type === 'room' || node.type === 'entrance') {
+      // Rooms and entrances: larger outlined squares so they stand out from path points.
+      const size = 18 * unit;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(node.x - size / 2, node.y - size / 2, size, size);
+      ctx.lineWidth = 3 * unit;
+      ctx.strokeRect(node.x - size / 2, node.y - size / 2, size, size);
+      ctx.fillStyle = DRAFT_COLOR;
+    } else {
+      ctx.arc(node.x, node.y, 6 * unit, 0, Math.PI * 2);
+      ctx.fill();
+    }
   });
   ctx.restore();
 };

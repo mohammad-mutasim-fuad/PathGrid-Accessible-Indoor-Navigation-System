@@ -3,12 +3,28 @@ import {
   Check, LoaderCircle, ScanLine, X,
 } from 'lucide-react';
 import { BUTTON, Card, ErrorNotice } from './AdminUi';
-import { buildScanDraft, corridorNodeIds } from '../../services/topologyEditor';
+import { buildScanDraft, corridorNodeIds } from '../../services/scanDraft';
 
 const DEFAULT_DOOR_METERS = 1;
 const DEFAULT_DOOR_PERCENT = 1.2;
 const DEFAULT_CORRIDOR_ASPECT = 3;
 const DEFAULT_THRESHOLD = 160;
+
+const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+
+/** One-paragraph summary of what a scan will add. */
+export const describeDraft = (summary, stats) => {
+  const parts = [];
+  if (summary.walkwayPoints > 0) {
+    parts.push(`${plural(summary.walkwayPoints, 'walkway point')} in ${plural(stats.corridorRegions, 'corridor area')}`);
+  }
+  if (summary.rooms > 0) parts.push(plural(summary.rooms, 'room'));
+  if (summary.entrances > 0) parts.push(plural(summary.entrances, 'entrance'));
+  let message = `Found ${parts.join(', ') || 'nothing new'}.`;
+  if (summary.skippedRooms > 0) message += ` Skipped ${plural(summary.skippedRooms, 'room')} that ${summary.skippedRooms === 1 ? 'is' : 'are'} already mapped.`;
+  if (summary.unconnectedRooms > 0) message += ` ${plural(summary.unconnectedRooms, 'room')} could not be linked to a corridor: connect ${summary.unconnectedRooms === 1 ? 'it' : 'them'} by hand.`;
+  return `${message} The preview is shown in teal.`;
+};
 
 function Slider({
   id, label, value, display, min, max, step, onChange, disabled = false, hint = '',
@@ -52,8 +68,9 @@ export default function ScanPanel({
   disabled = false,
 }) {
   const ids = {
-    door: useId(), aspect: useId(), threshold: useId(), auto: useId(), replace: useId(),
+    door: useId(), aspect: useId(), threshold: useId(), auto: useId(), replace: useId(), find: useId(),
   };
+  const [include, setInclude] = useState({ walkways: true, rooms: true, entrances: true });
   const [doorMeters, setDoorMeters] = useState(DEFAULT_DOOR_METERS);
   const [doorPercent, setDoorPercent] = useState(DEFAULT_DOOR_PERCENT);
   const [corridorAspect, setCorridorAspect] = useState(DEFAULT_CORRIDOR_ASPECT);
@@ -70,7 +87,8 @@ export default function ScanPanel({
     corridorAspect,
     threshold: autoThreshold ? null : threshold,
   }), [isScaleSet, doorMeters, unitsPerMeter, doorPercent, corridorAspect, autoThreshold, threshold]);
-  const optionsKey = JSON.stringify({ options, replace });
+  const optionsKey = JSON.stringify({ options, replace, include });
+  const nothingSelected = !include.walkways && !include.rooms && !include.entrances;
   const stale = draft !== null && scannedWith !== optionsKey;
 
   const clearDraft = () => {
@@ -85,16 +103,26 @@ export default function ScanPanel({
       const { scanPlanImage } = await import('../../services/planScanClient');
       const result = await scanPlanImage(planSrc, options);
       const removing = new Set(replace ? existingCorridors : []);
+      // The floor as it will be when the draft is applied (replaced points removed).
+      const base = {
+        nodes: topology.nodes.filter((node) => !removing.has(node.id)),
+        edges: topology.edges.filter((edge) => !removing.has(edge.source) && !removing.has(edge.target)),
+      };
       const next = buildScanDraft({
-        walkways: result.walkways,
+        scan: result,
         floorNumber,
         takenIds: new Set([...takenIds].filter((id) => !removing.has(id))),
         unitsPerMeter,
+        base,
+        include,
       });
       if (next.nodes.length === 0) {
+        const skipped = next.summary.skippedRooms > 0
+          ? ` ${next.summary.skippedRooms} detected room${next.summary.skippedRooms === 1 ? ' is' : 's are'} already mapped.`
+          : '';
         setState({
           status: 'empty',
-          message: 'No corridors were found. Try a larger door gap or a lower corridor shape value, or set the wall darkness manually. Walls must be dark lines on a light background.',
+          message: `Nothing new was found.${skipped} Try a larger door gap or a lower corridor shape value, or set the wall darkness manually. Walls must be dark lines on a light background.`,
         });
         return;
       }
@@ -102,13 +130,7 @@ export default function ScanPanel({
       setDraft({ ...next, removeNodeIds: [...removing] });
       setScannedWith(optionsKey);
       onPreview(next);
-      const roomNote = result.stats.roomRegions > 0
-        ? ` ${result.stats.roomRegions} room area${result.stats.roomRegions === 1 ? '' : 's'} also detected.`
-        : '';
-      setState({
-        status: 'ready',
-        message: `Found ${next.nodes.length} walkway point${next.nodes.length === 1 ? '' : 's'} and ${next.edges.length} connection${next.edges.length === 1 ? '' : 's'} in ${result.stats.corridorRegions} corridor area${result.stats.corridorRegions === 1 ? '' : 's'}.${roomNote} The preview is shown in teal.`,
-      });
+      setState({ status: 'ready', message: describeDraft(next.summary, result.stats) });
     } catch (error) {
       setState({ status: 'error', message: error?.message ?? 'The floor plan could not be scanned.' });
     }
@@ -122,7 +144,7 @@ export default function ScanPanel({
     setReplace(false);
     setState({
       status: 'accepted',
-      message: `Added ${draft.nodes.length} walkway points to Floor ${floorNumber}. Check them, connect rooms to the nearest point, then save the floor. Undo removes them all.`,
+      message: `Added ${draft.nodes.length} points and ${draft.edges.length} connections to Floor ${floorNumber}. Name the rooms, check the result, then save the floor. Undo removes the whole scan.`,
     });
   };
 
@@ -138,7 +160,7 @@ export default function ScanPanel({
     <Card title="Scan floor plan" icon={ScanLine}>
       <div className="space-y-4 text-sm">
         <p className="text-slate-700">
-          Detect corridors on the plan and add them as walkway points. You review the result before anything is added.
+          Detect corridors, rooms with their doors, and entrances on the plan. You review the result before anything is added.
         </p>
 
         {isScaleSet ? (
@@ -224,7 +246,26 @@ export default function ScanPanel({
           </label>
         )}
 
-        <button type="button" onClick={scan} disabled={controlsDisabled || !planSrc} className={BUTTON.primary}>
+        <fieldset>
+          <legend className="mb-1 font-medium text-slate-700">Find</legend>
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
+            {[['walkways', 'Walkways'], ['rooms', 'Rooms & doors'], ['entrances', 'Entrances']].map(([key, label]) => (
+              <label key={key} htmlFor={`${ids.find}-${key}`} className="flex items-center gap-2 text-slate-700">
+                <input
+                  id={`${ids.find}-${key}`}
+                  type="checkbox"
+                  checked={include[key]}
+                  onChange={(event) => setInclude((current) => ({ ...current, [key]: event.target.checked }))}
+                  disabled={controlsDisabled}
+                  className="h-4 w-4 accent-blue-700"
+                />
+                {label}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
+        <button type="button" onClick={scan} disabled={controlsDisabled || !planSrc || nothingSelected} className={BUTTON.primary}>
           {scanning
             ? <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />
             : <ScanLine aria-hidden="true" className="h-4 w-4" />}
@@ -243,7 +284,7 @@ export default function ScanPanel({
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={accept} disabled={disabled} className={BUTTON.primary}>
               <Check aria-hidden="true" className="h-4 w-4" />
-              Accept walkways
+              Accept scan
             </button>
             <button type="button" onClick={discard} className={BUTTON.secondary}>
               <X aria-hidden="true" className="h-4 w-4" />

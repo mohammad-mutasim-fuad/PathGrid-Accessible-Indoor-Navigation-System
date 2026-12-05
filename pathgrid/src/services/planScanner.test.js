@@ -1,6 +1,7 @@
 import {
   distanceTransform,
   downsampleDarkest,
+  findDoors,
   joinNearbyPieces,
   labelComponents,
   mergeCloseNodes,
@@ -291,4 +292,69 @@ test('a narrow room next to the corridor stays a room (aspect uses the unshrunk 
   const { stats, rooms } = scanFloorPlan(image, { doorGap: 50 });
   expect(stats.corridorRegions).toBe(1);
   expect(rooms.some((room) => room.x > 506 && room.x < 616 && room.y < 300)).toBe(true);
+});
+
+describe('door detection', () => {
+  test('findDoors locates the opening between two regions', () => {
+    // Two 10x10 regions separated by a wall column at x=10 with a gap at y 4-5.
+    const w = 21;
+    const h = 10;
+    const walls = new Uint8Array(w * h);
+    const seeds = new Int32Array(w * h).fill(-1);
+    for (let y = 0; y < h; y += 1) {
+      if (y < 4 || y > 5) walls[y * w + 10] = 1;
+      seeds[y * w + 2] = 0;
+      seeds[y * w + 18] = 1;
+    }
+    const doors = findDoors(seeds, walls, w, h);
+    expect(doors).toHaveLength(1);
+    expect(doors[0]).toMatchObject({ a: 0, b: 1 });
+    expect(doors[0].x).toBeGreaterThan(8);
+    expect(doors[0].x).toBeLessThan(12);
+    expect(doors[0].y).toBeCloseTo(4.5, 0);
+  });
+
+  test('every room of the corridor plan gets a door onto the corridor, in its doorway', () => {
+    const { rooms } = scanFloorPlan(corridorPlan(), { doorGap: 50 });
+    expect(rooms).toHaveLength(10);
+    rooms.forEach((room) => {
+      const corridorDoor = room.doors.find((door) => door.to === 'corridor');
+      expect(corridorDoor).toBeDefined();
+      // Doors are in the corridor walls (y 350-356 or 450-456), in front of the room.
+      expect(Math.min(Math.abs(corridorDoor.y - 353), Math.abs(corridorDoor.y - 453))).toBeLessThan(12);
+      expect(corridorDoor.x).toBeGreaterThan(room.bbox.x);
+      expect(corridorDoor.x).toBeLessThan(room.bbox.x + room.bbox.width);
+    });
+  });
+
+  test('a room behind another room is linked to it, not to the corridor', () => {
+    const image = corridorPlan();
+    // Split the first top room (x 56-250, y 56-350) with a wall at y=200 that has a door.
+    image.fill(56, 200, 250, 206);
+    image.fill(130, 200, 170, 206, 255);
+    const { rooms } = scanFloorPlan(image, { doorGap: 50 });
+    const inner = rooms.findIndex((room) => room.bbox.y < 120 && room.bbox.x < 150);
+    expect(inner).not.toBe(-1);
+    expect(rooms[inner].doors.some((door) => door.to === 'corridor')).toBe(false);
+    const linked = rooms[inner].doors.find((door) => typeof door.to === 'number');
+    expect(linked).toBeDefined();
+    expect(rooms[linked.to].doors.some((door) => door.to === 'corridor')).toBe(true);
+  });
+});
+
+test('an opening in the outer wall at the corridor end is reported as an entrance', () => {
+  const closed = scanFloorPlan(corridorPlan(), { doorGap: 50 });
+  expect(closed.entrances).toEqual([]);
+
+  const image = corridorPlan();
+  image.fill(50, 380, 56, 420, 255); // gap in the west outer wall, in the corridor
+  const { entrances, rooms, stats } = scanFloorPlan(image, { doorGap: 50 });
+  expect(entrances).toHaveLength(1);
+  expect(entrances[0].into).toBe('corridor');
+  expect(entrances[0].x).toBeLessThan(80);
+  expect(entrances[0].y).toBeGreaterThan(370);
+  expect(entrances[0].y).toBeLessThan(430);
+  // Rooms still get their own doors (nothing leaks around the outside).
+  expect(stats.corridorRegions).toBe(1);
+  rooms.forEach((room) => expect(room.doors.filter((d) => d.to === 'corridor')).toHaveLength(1));
 });
