@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowUpDown, CircleAlert, LoaderCircle, RefreshCw } from 'lucide-react';
 import AppHeader from '../components/AppHeader';
 import MapCanvas from '../components/MapCanvas';
@@ -17,6 +17,7 @@ import {
   indexNodes,
   parseQrParams,
   routeSignature,
+  withQrStartLocation,
 } from '../services/routeUtils';
 
 const TOAST_DURATION_MS = 6000;
@@ -97,7 +98,11 @@ export default function NavigationPage() {
 
   const graph = buildingData?.graph ?? null;
   const nodeById = useMemo(() => indexNodes(graph), [graph]);
-  const locations = useMemo(() => getSelectableLocations(graph), [graph]);
+  // A QR code may name a non-room start (elevator, stairs); keep it selectable.
+  const locations = useMemo(
+    () => withQrStartLocation(getSelectableLocations(graph), graph, qr.startNodeId),
+    [graph, qr.startNodeId],
+  );
   const floorNumbers = useMemo(
     () => (buildingData?.floors ?? []).map((floor) => floor.floor_number).sort((a, b) => a - b),
     [buildingData],
@@ -232,6 +237,14 @@ export default function NavigationPage() {
               <RefreshCw aria-hidden="true" className="h-5 w-5" />
               Try again
             </button>
+            {qr.buildingId && (
+              <Link
+                to="/"
+                className="flex h-12 items-center rounded-xl px-4 font-semibold text-blue-800 underline hover:bg-blue-50 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-blue-900"
+              >
+                Open the default map
+              </Link>
+            )}
           </div>
         )}
 

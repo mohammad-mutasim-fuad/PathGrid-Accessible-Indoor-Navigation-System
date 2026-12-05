@@ -39,8 +39,35 @@ export const groupLocationsByFloor = (locations) => {
 };
 
 /**
- * Reads QR-code query parameters (PRD 5.1). Accepts both `start` and the
- * PRD's `startNode` spelling.
+ * Adds the QR-code start node to the selectable locations when it exists but
+ * is not normally selectable (e.g. a QR code mounted at an elevator or
+ * staircase), so it can be shown and used as the start point.
+ *
+ * @param {{id, name, floor, type, isAccessible}[]} locations - from getSelectableLocations()
+ * @param {{ nodes: object[] } | null} graph
+ * @param {string|null} startNodeId
+ */
+export const withQrStartLocation = (locations, graph, startNodeId) => {
+  if (!startNodeId || locations.some((location) => location.id === startNodeId)) return locations;
+  const node = (graph?.nodes ?? []).find((candidate) => candidate.id === startNodeId);
+  if (!node) return locations;
+  return [
+    ...locations,
+    {
+      id: node.id,
+      name: node.name ?? node.id,
+      floor: node.floor,
+      type: node.type,
+      isAccessible: node.is_accessible !== false,
+    },
+  ].sort((a, b) => (a.floor - b.floor) || a.name.localeCompare(b.name));
+};
+
+/**
+ * Reads QR-code query parameters (PRD 5.1), e.g.
+ * `?building=ENG_MAIN&floor=2&start=N201`. Accepts both `start` and the PRD's
+ * `startNode` spelling. A floor that is not a whole number (e.g. "2abc") is
+ * ignored rather than partially parsed.
  * @param {string | URLSearchParams} search
  * @returns {{ buildingId: string|null, floor: number|null, startNodeId: string|null }}
  */
@@ -50,10 +77,11 @@ export const parseQrParams = (search) => {
     const trimmed = (value ?? '').trim();
     return trimmed === '' ? null : trimmed;
   };
-  const floorValue = Number.parseInt(params.get('floor') ?? '', 10);
+  const floorText = clean(params.get('floor'));
+  const floorValue = floorText !== null && /^-?\d{1,4}$/.test(floorText) ? Number(floorText) : null;
   return {
     buildingId: clean(params.get('building')),
-    floor: Number.isInteger(floorValue) ? floorValue : null,
+    floor: floorValue,
     startNodeId: clean(params.get('start')) ?? clean(params.get('startNode')),
   };
 };

@@ -10,6 +10,7 @@ import {
   groupLocationsByFloor,
   parseQrParams,
   routeSignature,
+  withQrStartLocation,
 } from './routeUtils';
 
 const n = (id, floor, extra = {}) => ({ id, floor, x: 0, y: 0, type: 'corridor', ...extra });
@@ -30,6 +31,40 @@ describe('parseQrParams', () => {
       buildingId: null, floor: null, startNodeId: null,
     });
     expect(parseQrParams(undefined).startNodeId).toBeNull();
+  });
+
+  test('only whole-number floors are accepted', () => {
+    expect(parseQrParams('?floor=2abc').floor).toBeNull();
+    expect(parseQrParams('?floor=1.5').floor).toBeNull();
+    expect(parseQrParams('?floor=99999').floor).toBeNull();
+    expect(parseQrParams('?floor=%202%20').floor).toBe(2);
+    expect(parseQrParams('?floor=-1').floor).toBe(-1);
+    expect(parseQrParams('?floor=0').floor).toBe(0);
+  });
+});
+
+describe('withQrStartLocation', () => {
+  const graph = {
+    nodes: [
+      n('R1', 1, { name: 'Lab', type: 'room' }),
+      n('E2', 2, { name: 'Elevator', type: 'elevator' }),
+      n('S1', 1, { type: 'stairs', is_accessible: false }),
+    ],
+  };
+  const locations = getSelectableLocations(graph);
+
+  test('adds an existing non-room QR start node in floor/name order', () => {
+    expect(withQrStartLocation(locations, graph, 'S1').map((l) => [l.id, l.name, l.isAccessible])).toEqual([
+      ['R1', 'Lab', true], ['S1', 'S1', false],
+    ]);
+    expect(withQrStartLocation(locations, graph, 'E2').map((l) => l.id)).toEqual(['R1', 'E2']);
+  });
+
+  test('leaves the list unchanged for missing, unknown or already-listed ids', () => {
+    expect(withQrStartLocation(locations, graph, null)).toBe(locations);
+    expect(withQrStartLocation(locations, graph, 'NOPE')).toBe(locations);
+    expect(withQrStartLocation(locations, graph, 'R1')).toBe(locations);
+    expect(withQrStartLocation(locations, null, 'E2')).toBe(locations);
   });
 });
 
