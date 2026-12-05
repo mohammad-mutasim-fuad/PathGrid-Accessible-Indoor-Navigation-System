@@ -19,6 +19,9 @@ import {
   saveTransitionWeights,
   listCampuses,
   saveCampus,
+  removeSitePlan,
+  saveSitePlan,
+  saveSiteScale,
   getBuildingFloors,
   listBuildings,
   normalizeBuilding,
@@ -31,8 +34,8 @@ import { applyEdgeOutOfService, applyElevatorOutOfService, applyLinkedNodeUpdate
 import {
   floorDocId, getNextFloorNumber, planFloorDeletion, validateTransitionWeights,
 } from './graphBuilder';
-import { canvasSizeWithPlan, floorPlanPointer } from './floorPlanService';
-import { validateCampus } from './campusService';
+import { canvasSizeWithPlan, floorPlanPointer, SITE_PLANS_COLLECTION } from './floorPlanService';
+import { SITE_FIELDS, validateCampus } from './campusService';
 import {
   MAX_UNITS_PER_METER, MIN_UNITS_PER_METER, rescaleTopology,
 } from './distance';
@@ -111,7 +114,7 @@ export const liveAdminRepository = Object.freeze({
   /** Deletes a floor and updates total_floors / default_floor atomically. */
   deleteFloor: (buildingId, floorNumber) => deleteFloor(buildingId, floorNumber),
   /** Reads a stored floor plan document by id (null when none). */
-  getFloorPlan: (docId) => getFloorPlan(docId),
+  getFloorPlan: (docId, collection) => getFloorPlan(docId, collection),
   /** Stores a prepared floor plan for an existing floor. */
   saveFloorPlan: (buildingId, floorNumber, plan) => saveFloorPlan(buildingId, floorNumber, plan),
   removeFloorPlan: (buildingId, floorNumber) => removeFloorPlan(buildingId, floorNumber),
@@ -123,6 +126,10 @@ export const liveAdminRepository = Object.freeze({
   /** Creates or replaces a campus (validated, incl. one campus per building). */
   saveCampus: async (campus) => saveCampus(campus, { otherCampuses: await listCampuses() }),
   deleteCampus: (campusId) => deleteCampus(campusId),
+  /* Site map (step 6b) */
+  saveSitePlan: (campusId, plan) => saveSitePlan(campusId, plan),
+  removeSitePlan: (campusId) => removeSitePlan(campusId),
+  saveSiteScale: (campusId, unitsPerMeter) => saveSiteScale(campusId, unitsPerMeter),
 });
 
 /**
@@ -134,6 +141,13 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
   store.campuses = store.campuses ?? [];
   // Floor plan documents by id, like the live `floor_plans` collection.
   const plans = new Map();
+  // Site plans by campus id, like `site_plans`.
+  const sitePlans = new Map();
+  const findCampus = (campusId) => {
+    const campus = store.campuses.find((c) => c.campus_id === campusId);
+    if (!campus) throw new Error(`Campus "${campusId}" was not found. Save the campus first.`);
+    return campus;
+  };
 
   const findBuilding = (buildingId) => {
     const building = store.buildings.find((b) => b.building_id === buildingId);
@@ -247,7 +261,10 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
         nextActiveFloor: plan.nextActiveFloor,
       };
     },
-    getFloorPlan: async (docId) => (plans.has(docId) ? clone(plans.get(docId)) : null),
+    getFloorPlan: async (docId, collection) => {
+      const source = collection === SITE_PLANS_COLLECTION ? sitePlans : plans;
+      return source.has(docId) ? clone(source.get(docId)) : null;
+    },
     /** Mirrors dbService.saveFloorPlan in memory. */
     saveFloorPlan: async (buildingId, floorNumber, plan) => {
       const building = findBuilding(buildingId);
@@ -320,6 +337,7 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
         campus_name: campus.campus_name.trim(),
         building_ids: clone(campus.building_ids),
         connections: clone(campus.connections),
+        ...Object.fromEntries(SITE_FIELDS.filter((f) => campus[f] !== undefined).map((f) => [f, clone(campus[f])])),
         isMapUpdated: true,
         last_updated_timestamp: new Date().toISOString(),
       };
@@ -327,10 +345,52 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
     },
     deleteCampus: async (campusId) => {
       store.campuses = store.campuses.filter((c) => c.campus_id !== campusId);
+      sitePlans.delete(campusId);
+    },
+    /** Mirrors dbService.saveSitePlan in memory. */
+    saveSitePlan: async (campusId, plan) => {
+      const campus = findCampus(campusId);
+      const updatedAt = new Date().toISOString();
+      const version = Math.max(Date.parse(updatedAt), (sitePlans.get(campusId)?.version ?? 0) + 1);
+      sitePlans.set(campusId, {
+        campus_id: campusId, mime_type: plan.mime_type, data: plan.data, width: plan.width, height: plan.height, updated_at: updatedAt, version,
+      });
+      const canvas = canvasSizeWithPlan(
+        { canvas_width: campus.site_canvas_width, canvas_height: campus.site_canvas_height },
+        [{ graph_topology: campus.site_topology }],
+        plan,
+      );
+      const pointer = floorPlanPointer(campusId, version, SITE_PLANS_COLLECTION);
+      Object.assign(campus, {
+        site_plan_image_url: pointer,
+        site_canvas_width: canvas.canvas_width,
+        site_canvas_height: canvas.canvas_height,
+        isMapUpdated: true,
+        last_updated_timestamp: updatedAt,
+      });
+      return { pointer, site_canvas_width: canvas.canvas_width, site_canvas_height: canvas.canvas_height };
+    },
+    removeSitePlan: async (campusId) => {
+      const campus = findCampus(campusId);
+      sitePlans.delete(campusId);
+      campus.site_plan_image_url = '';
+    },
+    /** Mirrors dbService.saveSiteScale in memory. */
+    saveSiteScale: async (campusId, unitsPerMeter) => {
+      if (!Number.isFinite(unitsPerMeter) || unitsPerMeter < MIN_UNITS_PER_METER || unitsPerMeter > MAX_UNITS_PER_METER) {
+        throw new RangeError(`units_per_meter must be between ${MIN_UNITS_PER_METER} and ${MAX_UNITS_PER_METER}.`);
+      }
+      const campus = findCampus(campusId);
+      const oldScale = campus.site_units_per_meter > 0 ? campus.site_units_per_meter : 10;
+      const result = rescaleTopology(campus.site_topology ?? { nodes: [], edges: [] }, oldScale, unitsPerMeter);
+      if (campus.site_topology) campus.site_topology = result.topology;
+      campus.site_units_per_meter = unitsPerMeter;
+      return { unitsPerMeter, rescaled: result.rescaled, kept: result.kept };
     },
     /** Restores the bundled sample building (mirrors the live seed). */
     seedSampleData: async () => {
       plans.clear();
+      sitePlans.clear();
       const fresh = clone(mockMapData);
       store.buildings = fresh.buildings;
       store.floors = fresh.floors;

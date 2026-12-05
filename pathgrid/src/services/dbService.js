@@ -27,12 +27,12 @@ import {
   buildBuildingGraph, floorDocId, getNextFloorNumber, planFloorDeletion, validateTopology, validateTransitionWeights,
 } from './graphBuilder';
 import {
-  canvasSizeWithPlan, FLOOR_PLANS_COLLECTION, floorPlanPointer, MAX_PLAN_DATA_CHARS, STORED_PLAN_TYPES,
+  canvasSizeWithPlan, FLOOR_PLANS_COLLECTION, floorPlanPointer, MAX_PLAN_DATA_CHARS, SITE_PLANS_COLLECTION, STORED_PLAN_TYPES,
 } from './floorPlanService';
 import {
   MAX_UNITS_PER_METER, MIN_UNITS_PER_METER, rescaleTopology,
 } from './distance';
-import { validateCampus } from './campusService';
+import { SITE_FIELDS, validateCampus } from './campusService';
 import mockMapData from '../data/mockMapData.json';
 
 export { FLOOR_PLANS_COLLECTION };
@@ -172,7 +172,8 @@ export const getCampus = async (campusId) => {
 export const loadCampusForBuilding = async (buildingId) => {
   const campuses = await listCampuses();
   const campus = campuses.find((c) => c.building_ids.includes(buildingId));
-  if (!campus || !(campus.building_ids.length > 1 || campus.connections.length > 0)) return null;
+  if (!campus || !(campus.building_ids.length > 1 || campus.connections.length > 0
+    || (campus.site_topology?.nodes?.length ?? 0) > 0)) return null;
   const loaded = await Promise.all(campus.building_ids.map(async (id) => {
     try {
       const { building, floors } = await loadBuildingGraph(id);
@@ -187,7 +188,7 @@ export const loadCampusForBuilding = async (buildingId) => {
 };
 
 /** Fields a campus document may contain (mirrors firestore.rules). */
-const CAMPUS_FIELDS = ['campus_id', 'campus_name', 'building_ids', 'connections'];
+const CAMPUS_FIELDS = ['campus_id', 'campus_name', 'building_ids', 'connections', ...SITE_FIELDS];
 
 /**
  * Creates or replaces a campus after validation. `otherCampuses` lets the
@@ -197,7 +198,10 @@ export const saveCampus = async (campus, { otherCampuses = [] } = {}) => {
   const { errors } = validateCampus(campus, { otherCampuses });
   if (errors.length > 0) throw new Error(errors.join(' '));
   const firestore = requireDb();
-  const data = Object.fromEntries(CAMPUS_FIELDS.map((field) => [field, campus[field]]));
+  // Only fields the campus has (site map fields are optional).
+  const data = Object.fromEntries(CAMPUS_FIELDS
+    .filter((field) => campus[field] !== undefined)
+    .map((field) => [field, campus[field]]));
   data.campus_name = data.campus_name.trim();
   const batch = writeBatch(firestore);
   batch.set(doc(firestore, CAMPUSES_COLLECTION, campus.campus_id), { ...data, ...mapUpdatedFields() });
@@ -209,7 +213,85 @@ export const deleteCampus = async (campusId) => {
   const firestore = requireDb();
   const batch = writeBatch(firestore);
   batch.delete(doc(firestore, CAMPUSES_COLLECTION, campusId));
+  // Its site plan image goes with it (no-op when there is none).
+  batch.delete(doc(firestore, SITE_PLANS_COLLECTION, campusId));
   await batch.commit();
+};
+
+/**
+ * Stores a prepared site plan image for a campus (site_plans/{campus_id}),
+ * points the campus at it and grows the site canvas to fit, in one
+ * transaction. Resolves to { pointer, site_canvas_width, site_canvas_height }.
+ */
+export const saveSitePlan = async (campusId, plan) => {
+  if (!campusId) throw new TypeError('campusId is required.');
+  assertStorablePlan(plan);
+  const firestore = requireDb();
+  const ref = doc(firestore, CAMPUSES_COLLECTION, campusId);
+  return runTransaction(firestore, async (transaction) => {
+    const snap = await transaction.get(ref);
+    if (!snap.exists()) throw new Error(`Campus "${campusId}" was not found. Save the campus first.`);
+    const campus = normalizeCampus(snap.id, snap.data());
+    const updatedAt = new Date().toISOString();
+    const pointer = floorPlanPointer(campusId, Date.parse(updatedAt), SITE_PLANS_COLLECTION);
+    const canvas = canvasSizeWithPlan(
+      { canvas_width: campus.site_canvas_width, canvas_height: campus.site_canvas_height },
+      [{ graph_topology: campus.site_topology }],
+      plan,
+    );
+    transaction.set(doc(firestore, SITE_PLANS_COLLECTION, campusId), {
+      campus_id: campusId,
+      mime_type: plan.mime_type,
+      data: plan.data,
+      width: plan.width,
+      height: plan.height,
+      updated_at: updatedAt,
+    });
+    const changes = {
+      site_plan_image_url: pointer,
+      site_canvas_width: canvas.canvas_width,
+      site_canvas_height: canvas.canvas_height,
+      ...mapUpdatedFields(),
+    };
+    transaction.update(ref, changes);
+    return { pointer, site_canvas_width: canvas.canvas_width, site_canvas_height: canvas.canvas_height };
+  });
+};
+
+/** Removes a campus site plan image and clears the pointer. */
+export const removeSitePlan = async (campusId) => {
+  if (!campusId) throw new TypeError('campusId is required.');
+  const firestore = requireDb();
+  const batch = writeBatch(firestore);
+  batch.delete(doc(firestore, SITE_PLANS_COLLECTION, campusId));
+  batch.update(doc(firestore, CAMPUSES_COLLECTION, campusId), { site_plan_image_url: '', ...mapUpdatedFields() });
+  await batch.commit();
+};
+
+/**
+ * Sets the site map scale and re-weights its measured path distances
+ * (hand-entered ones are kept). Resolves to { unitsPerMeter, rescaled, kept }.
+ */
+export const saveSiteScale = async (campusId, unitsPerMeter) => {
+  if (!campusId) throw new TypeError('campusId is required.');
+  if (!Number.isFinite(unitsPerMeter) || unitsPerMeter < MIN_UNITS_PER_METER || unitsPerMeter > MAX_UNITS_PER_METER) {
+    throw new RangeError(`units_per_meter must be between ${MIN_UNITS_PER_METER} and ${MAX_UNITS_PER_METER}.`);
+  }
+  const firestore = requireDb();
+  const ref = doc(firestore, CAMPUSES_COLLECTION, campusId);
+  return runTransaction(firestore, async (transaction) => {
+    const snap = await transaction.get(ref);
+    if (!snap.exists()) throw new Error(`Campus "${campusId}" was not found.`);
+    const campus = normalizeCampus(snap.id, snap.data());
+    const oldScale = campus.site_units_per_meter > 0 ? campus.site_units_per_meter : 10;
+    const result = rescaleTopology(campus.site_topology ?? { nodes: [], edges: [] }, oldScale, unitsPerMeter);
+    transaction.update(ref, {
+      site_units_per_meter: unitsPerMeter,
+      ...(campus.site_topology ? { site_topology: result.topology } : {}),
+      ...mapUpdatedFields(),
+    });
+    return { unitsPerMeter, rescaled: result.rescaled, kept: result.kept };
+  });
 };
 
 /** Reads one building's metadata, or null if it does not exist. */
@@ -568,9 +650,10 @@ export const deleteFloor = async (buildingId, floorNumber) => {
  * document id, or null when there is none / Firebase is not configured.
  * Public: visitors need the plan to see the map.
  */
-export const getFloorPlan = async (docId) => {
+export const getFloorPlan = async (docId, collection = FLOOR_PLANS_COLLECTION) => {
   if (!isFirebaseConfigured || !docId) return null;
-  const snap = await getDoc(doc(db, FLOOR_PLANS_COLLECTION, docId));
+  if (![FLOOR_PLANS_COLLECTION, SITE_PLANS_COLLECTION].includes(collection)) return null;
+  const snap = await getDoc(doc(db, collection, docId));
   return snap.exists() ? snap.data() : null;
 };
 

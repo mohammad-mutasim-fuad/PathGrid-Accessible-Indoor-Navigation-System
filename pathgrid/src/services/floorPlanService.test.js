@@ -16,8 +16,16 @@ describe('pointers', () => {
   test('round-trip a versioned pointer', () => {
     const pointer = floorPlanPointer('ENG_MAIN_FL01', 1765000000000);
     expect(pointer).toBe('firestore:floor_plans/ENG_MAIN_FL01#1765000000000');
-    expect(parseFloorPlanPointer(pointer)).toEqual({ docId: 'ENG_MAIN_FL01', version: '1765000000000' });
+    expect(parseFloorPlanPointer(pointer)).toEqual({ collection: 'floor_plans', docId: 'ENG_MAIN_FL01', version: '1765000000000' });
     expect(isFloorPlanPointer(pointer)).toBe(true);
+  });
+
+  test('campus site plans use the site_plans collection', () => {
+    const pointer = floorPlanPointer('MAIN_CAMPUS', 7, 'site_plans');
+    expect(pointer).toBe('firestore:site_plans/MAIN_CAMPUS#7');
+    expect(parseFloorPlanPointer(pointer)).toEqual({ collection: 'site_plans', docId: 'MAIN_CAMPUS', version: '7' });
+    expect(() => floorPlanPointer('X', 1, 'secrets')).toThrow(TypeError);
+    expect(parseFloorPlanPointer('firestore:secrets/X#1')).toBeNull();
   });
 
   test('anything else is not a pointer', () => {

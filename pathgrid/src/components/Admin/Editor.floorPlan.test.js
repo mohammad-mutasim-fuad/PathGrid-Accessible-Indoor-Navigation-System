@@ -28,7 +28,7 @@ const openEditor = async () => {
   await screen.findByRole('heading', { level: 1, name: 'Map Editor' });
 };
 
-const fileInput = () => screen.getByLabelText('Floor plan image file for Floor 1');
+const fileInput = () => screen.getByLabelText('Plan image file for Floor 1');
 
 let confirmSpy;
 beforeEach(() => {
@@ -50,10 +50,10 @@ test('uploading a plan stores it, grows the canvas and shows plan controls', asy
 
   userEvent.upload(fileInput(), pngFile());
 
-  expect(await screen.findByText('Floor plan saved: 1600 × 900 px, 0 KB (demo session only).')).toBeInTheDocument();
+  expect(await screen.findByText('Plan saved: 1600 × 900 px, 0 KB (demo session only).')).toBeInTheDocument();
   expect(prepareFloorPlan).toHaveBeenCalledWith(expect.objectContaining({ name: 'floor1.png' }));
   expect(screen.getByRole('button', { name: 'Replace plan' })).toBeInTheDocument();
-  expect(await screen.findByText('Floor 1 has a floor plan.')).toBeInTheDocument();
+  expect(await screen.findByText('Floor 1 has a plan.')).toBeInTheDocument();
 
   const { building, floors } = await getDemoAdminRepository().loadBuilding('ENG_MAIN');
   expect(building.canvas_width).toBe(1600);
@@ -72,15 +72,15 @@ test('uploading a plan stores it, grows the canvas and shows plan controls', asy
 test('replacing asks first, and removing clears the plan', async () => {
   await openEditor();
   userEvent.upload(fileInput(), pngFile());
-  await screen.findByText(/Floor plan saved/);
+  await screen.findByText(/Plan saved/);
 
   confirmSpy.mockReturnValueOnce(false);
   userEvent.upload(fileInput(), pngFile());
-  expect(confirmSpy).toHaveBeenLastCalledWith(expect.stringMatching(/Replace the floor plan of Floor 1\?/));
+  expect(confirmSpy).toHaveBeenLastCalledWith(expect.stringMatching(/Replace the plan of Floor 1\?/));
   expect(prepareFloorPlan).toHaveBeenCalledTimes(1);
 
   userEvent.click(screen.getByRole('button', { name: 'Remove' }));
-  expect(await screen.findByText('Floor plan removed from Floor 1.')).toBeInTheDocument();
+  expect(await screen.findByText('Plan removed from Floor 1.')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Upload floor plan' })).toBeInTheDocument();
   await expect(getDemoAdminRepository().getFloorPlan('ENG_MAIN_FL01')).resolves.toBeNull();
 });

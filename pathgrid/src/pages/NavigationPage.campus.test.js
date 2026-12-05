@@ -9,7 +9,9 @@ import { MemoryRouter } from 'react-router-dom';
 import NavigationPage from './NavigationPage';
 import { buildBuildingGraph } from '../services/graphBuilder';
 import { loadBuildingGraph, loadCampusForBuilding, subscribeToMapUpdates } from '../services/dbService';
-import { CAMPUS, ENGINEERING, LIBRARY } from '../test-utils/campusFixtures';
+import {
+  CAMPUS, ENGINEERING, LIBRARY, SITE_CAMPUS,
+} from '../test-utils/campusFixtures';
 
 jest.mock('../services/dbService', () => ({
   listBuildings: jest.fn(),
@@ -125,4 +127,30 @@ test('a destination link names a place inside a campus building', async () => {
   const { destination } = await waitForPlanner();
   await waitFor(() => expect(destination).toHaveValue('LIB::LIB_R1'));
   expect(screen.getByRole('button', { name: 'Share directions to Reading Room · L-101' })).toBeInTheDocument();
+});
+
+test('with a site map, the route goes outside: "Continue outside", then into the other building', async () => {
+  campus = SITE_CAMPUS;
+  renderAt('/?building=ENG_MAIN&floor=1&start=N100');
+  const { start, destination } = await waitForPlanner();
+  await waitFor(() => expect(start).toHaveValue('ENG_MAIN::N100'));
+  // Site points are routable but never offered as places.
+  expect(within(destination).queryByRole('group', { name: /Outdoors/ })).not.toBeInTheDocument();
+
+  userEvent.selectOptions(destination, 'LIB::LIB_R1');
+  userEvent.click(screen.getByRole('button', { name: 'Find Route' }));
+  expect(await screen.findByText(/Route found:/)).toBeInTheDocument();
+  expect(screen.getByText('Leave Engineering Complex at Main Entrance (West)')).toBeInTheDocument();
+  expect(screen.getByText('Enter Library at Library Entrance')).toBeInTheDocument();
+  // Outdoors is not counted as a floor.
+  expect(screen.getByText(/· 2 floors$/)).toBeInTheDocument();
+
+  userEvent.click(screen.getByRole('button', { name: 'Continue outside' }));
+  expect(screen.getByLabelText('Building')).toHaveValue('__site__');
+  expect(screen.getByText('Main Campus · Outdoors')).toBeInTheDocument();
+  expect(screen.queryByRole('navigation', { name: 'Floor selector' })).not.toBeInTheDocument();
+  expect(screen.getByRole('img', { name: /Your route is highlighted/ })).toBeInTheDocument();
+
+  userEvent.click(screen.getByRole('button', { name: 'Continue in Library, Floor 1' }));
+  expect(screen.getByLabelText('Building')).toHaveValue('LIB');
 });

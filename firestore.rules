@@ -108,7 +108,8 @@ service cloud.firestore {
     function isValidCampus(campusId) {
       let data = request.resource.data;
       return data.keys().hasOnly([
-          'campus_id', 'campus_name', 'building_ids', 'connections', 'isMapUpdated', 'last_updated_timestamp'
+          'campus_id', 'campus_name', 'building_ids', 'connections', 'isMapUpdated', 'last_updated_timestamp',
+          'site_topology', 'site_plan_image_url', 'site_canvas_width', 'site_canvas_height', 'site_units_per_meter'
         ])
         && data.campus_id == campusId
         && campusId.matches('^[A-Z0-9][A-Z0-9_]{0,59}$')
@@ -116,7 +117,26 @@ service cloud.firestore {
         && data.building_ids is list && data.building_ids.size() <= 200
         && data.connections is list && data.connections.size() <= 1000
         && (!('isMapUpdated' in data) || data.isMapUpdated is bool)
-        && isOptionalString(data, 'last_updated_timestamp', 40);
+        && isOptionalString(data, 'last_updated_timestamp', 40)
+        // Outdoor site map (step 6b).
+        && (!('site_topology' in data) || isValidTopology(data.site_topology))
+        && isOptionalString(data, 'site_plan_image_url', 2048)
+        && isOptionalPositiveNumber(data, 'site_canvas_width')
+        && isOptionalPositiveNumber(data, 'site_canvas_height')
+        && isOptionalPositiveNumber(data, 'site_units_per_meter');
+    }
+
+    // Campus site plan images: site_plans/{campus_id}, same limits as floor plans.
+    function isValidSitePlan(campusId) {
+      let data = request.resource.data;
+      return data.keys().hasOnly(['campus_id', 'mime_type', 'data', 'width', 'height', 'updated_at'])
+        && data.campus_id == campusId
+        && existsAfter(/databases/$(database)/documents/campuses/$(campusId))
+        && data.mime_type in ['image/webp', 'image/jpeg', 'image/png']
+        && data.data is string && data.data.size() > 0 && data.data.size() <= 950000
+        && data.width is int && data.width >= 1 && data.width <= 10000
+        && data.height is int && data.height >= 1 && data.height <= 10000
+        && data.updated_at is string && data.updated_at.size() <= 40;
     }
 
     // Identity fields may never change once written.
@@ -152,6 +172,12 @@ service cloud.firestore {
     match /campuses/{campusId} {
       allow read: if true;
       allow create, update: if isAdmin() && isValidCampus(campusId);
+      allow delete: if isAdmin();
+    }
+
+    match /site_plans/{campusId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidSitePlan(campusId);
       allow delete: if isAdmin();
     }
 

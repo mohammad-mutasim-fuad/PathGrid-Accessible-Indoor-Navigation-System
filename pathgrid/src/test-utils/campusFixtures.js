@@ -53,3 +53,36 @@ export const CAMPUS = {
     description: 'Covered walkway',
   }],
 };
+
+/**
+ * The same campus with an outdoor site map instead of a direct connection:
+ * Engineering door -> bend -> Library door, 30 + 40 = 70 m of path.
+ */
+export const SITE_CAMPUS = {
+  ...CAMPUS,
+  connections: [],
+  site_units_per_meter: 10,
+  site_canvas_width: 1000,
+  site_canvas_height: 800,
+  site_topology: {
+    nodes: [
+      {
+        id: 'D_ENG', name: 'Engineering door', type: 'entrance', x: 100, y: 100, building_id: 'ENG_MAIN', node_id: 'N100',
+      },
+      {
+        id: 'P1', name: 'Path point', type: 'corridor', x: 400, y: 100,
+      },
+      {
+        id: 'D_LIB', name: 'Library door', type: 'entrance', x: 400, y: 500, building_id: 'LIB', node_id: 'LIB_E1',
+      },
+    ],
+    edges: [
+      {
+        source: 'D_ENG', target: 'P1', weight: 30, type: 'corridor', is_accessible: true,
+      },
+      {
+        source: 'P1', target: 'D_LIB', weight: 40, type: 'corridor', is_accessible: true,
+      },
+    ],
+  },
+};
