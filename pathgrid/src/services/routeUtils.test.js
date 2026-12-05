@@ -157,3 +157,26 @@ describe('formatting', () => {
     expect(describeRouteFailure({ found: true }, {})).toBe('');
   });
 });
+
+describe('place details for visitors', () => {
+  const graph = {
+    nodes: [
+      n('R1', 1, { name: 'Chemistry Lab', type: 'room', room_number: '301', category: 'lab' }),
+      n('R2', 1, { name: 'Storage', type: 'room', hidden: true }),
+      n('R3', 1, { name: 'Bio Lab', type: 'room' }),
+    ],
+    edges: [],
+  };
+
+  test('hidden places are not offered; labels include room numbers and sort by label', () => {
+    expect(getSelectableLocations(graph).map((l) => [l.id, l.label, l.roomNumber, l.category])).toEqual([
+      ['R3', 'Bio Lab', null, null],
+      ['R1', 'Chemistry Lab · 301', '301', 'lab'],
+    ]);
+  });
+
+  test('a hidden place can still be a QR start point', () => {
+    const withStart = withQrStartLocation(getSelectableLocations(graph), graph, 'R2');
+    expect(withStart.map((l) => l.id)).toContain('R2');
+  });
+});

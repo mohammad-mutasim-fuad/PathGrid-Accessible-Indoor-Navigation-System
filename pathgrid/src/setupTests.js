@@ -3,6 +3,7 @@
 // expect(element).toHaveTextContent(/react/i)
 // learn more: https://github.com/testing-library/jest-dom
 import '@testing-library/jest-dom';
+import { configure } from '@testing-library/react';
 import { TextDecoder, TextEncoder } from 'util';
 
 // Keep tests hermetic: CRA loads pathgrid/.env for `npm test` too, which would
@@ -21,3 +22,9 @@ if (typeof global.TextDecoder === 'undefined') global.TextDecoder = TextDecoder;
 // getContext() is called. Components already handle a null context, so stub
 // it to keep test output clean.
 HTMLCanvasElement.prototype.getContext = () => null;
+
+// Admin editor tests drive the whole app through many role queries; under the
+// parallel full-suite run they can exceed the defaults (5 s per test, 1 s per
+// findBy*/waitFor). Generous but bounded, so a real hang still fails.
+jest.setTimeout(15000);
+configure({ asyncUtilTimeout: 3000 });

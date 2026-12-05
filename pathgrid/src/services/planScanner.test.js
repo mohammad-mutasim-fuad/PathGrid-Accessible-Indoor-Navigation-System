@@ -358,3 +358,15 @@ test('an opening in the outer wall at the corridor end is reported as an entranc
   expect(stats.corridorRegions).toBe(1);
   rooms.forEach((room) => expect(room.doors.filter((d) => d.to === 'corridor')).toHaveLength(1));
 });
+
+test('room points sit at the centre of rectangular rooms, so rooms in a row line up', () => {
+  const { rooms } = scanFloorPlan(corridorPlan(), { doorGap: 50 });
+  rooms.forEach((room) => {
+    const cx = room.bbox.x + room.bbox.width / 2;
+    const cy = room.bbox.y + room.bbox.height / 2;
+    expect(Math.abs(room.x - cx)).toBeLessThan(room.bbox.width * 0.1);
+    expect(Math.abs(room.y - cy)).toBeLessThan(room.bbox.height * 0.1);
+  });
+  const topRow = rooms.filter((room) => room.y < 350).map((room) => room.y);
+  expect(Math.max(...topRow) - Math.min(...topRow)).toBeLessThan(8);
+});

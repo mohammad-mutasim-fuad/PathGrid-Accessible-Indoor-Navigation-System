@@ -50,7 +50,7 @@ function LocationSelect({
           <optgroup key={floor} label={`Floor ${floor}`}>
             {locations.map((location) => (
               <option key={location.id} value={location.id}>
-                {location.name}
+                {location.label ?? location.name}
                 {isWheelchairMode && !location.isAccessible ? ' (not step-free)' : ''}
               </option>
             ))}

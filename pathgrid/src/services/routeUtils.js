@@ -2,6 +2,7 @@
  * Pure helpers that adapt graph/route data for the public navigation UI.
  * Kept separate from React components so the logic is unit-testable.
  */
+import { placeDisplayName } from './roomCategories';
 
 /** Node types a visitor can pick as a start point or destination. */
 export const SELECTABLE_NODE_TYPES = Object.freeze(['entrance', 'room', 'restroom']);
@@ -15,15 +16,19 @@ const DEFAULT_CANVAS_PADDING = 60;
 export const getSelectableLocations = (graph) => {
   if (!graph || !Array.isArray(graph.nodes)) return [];
   return graph.nodes
-    .filter((node) => SELECTABLE_NODE_TYPES.includes(node.type))
-    .map(({ id, name, floor, type, is_accessible: isAccessible }) => ({
-      id,
-      name: name ?? id,
-      floor,
-      type,
-      isAccessible: isAccessible !== false,
+    // Places an admin marked hidden (storage, plant rooms) stay routable but unlisted.
+    .filter((node) => SELECTABLE_NODE_TYPES.includes(node.type) && node.hidden !== true)
+    .map((node) => ({
+      id: node.id,
+      name: node.name ?? node.id,
+      label: placeDisplayName(node),
+      floor: node.floor,
+      type: node.type,
+      category: node.category ?? null,
+      roomNumber: node.room_number ?? null,
+      isAccessible: node.is_accessible !== false,
     }))
-    .sort((a, b) => (a.floor - b.floor) || a.name.localeCompare(b.name));
+    .sort((a, b) => (a.floor - b.floor) || a.label.localeCompare(b.label));
 };
 
 /** Groups locations by floor: [{ floor, locations: [...] }] in ascending order. */
@@ -56,11 +61,14 @@ export const withQrStartLocation = (locations, graph, startNodeId) => {
     {
       id: node.id,
       name: node.name ?? node.id,
+      label: placeDisplayName(node),
       floor: node.floor,
       type: node.type,
+      category: node.category ?? null,
+      roomNumber: node.room_number ?? null,
       isAccessible: node.is_accessible !== false,
     },
-  ].sort((a, b) => (a.floor - b.floor) || a.name.localeCompare(b.name));
+  ].sort((a, b) => (a.floor - b.floor) || (a.label ?? a.name).localeCompare(b.label ?? b.name));
 };
 
 /**

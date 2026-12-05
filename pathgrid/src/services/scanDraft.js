@@ -48,14 +48,24 @@ const project = (p, a, b) => {
 
 const edgeKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 
-/** Rooms in reading order: top to bottom by row, then left to right. */
+/**
+ * Rooms in reading order: rows top to bottom (a room starts a new row when
+ * its top is more than half a typical room height below the row's top),
+ * then left to right within each row.
+ */
 const readingOrder = (rooms) => {
   const heights = rooms.map((room) => room.bbox?.height ?? 0).sort((a, b) => a - b);
-  const bucket = Math.max(1, (heights[Math.floor(heights.length / 2)] ?? 1) / 2);
-  return rooms
+  const tolerance = Math.max(1, (heights[Math.floor(heights.length / 2)] ?? 1) / 2);
+  const byTop = rooms
     .map((room, index) => ({ room, index }))
-    .sort((a, b) => (Math.round(a.room.bbox.y / bucket) - Math.round(b.room.bbox.y / bucket))
-      || (a.room.bbox.x - b.room.bbox.x));
+    .sort((a, b) => (a.room.bbox.y - b.room.bbox.y) || (a.room.bbox.x - b.room.bbox.x));
+  const rows = [];
+  byTop.forEach((entry) => {
+    const row = rows[rows.length - 1];
+    if (row && entry.room.bbox.y - row.top <= tolerance) row.entries.push(entry);
+    else rows.push({ top: entry.room.bbox.y, entries: [entry] });
+  });
+  return rows.flatMap((row) => row.entries.sort((a, b) => a.room.bbox.x - b.room.bbox.x));
 };
 
 const insideBox = (node, box) => node.x >= box.x && node.x <= box.x + box.width

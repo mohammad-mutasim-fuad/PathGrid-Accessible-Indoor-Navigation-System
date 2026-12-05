@@ -10,6 +10,7 @@ import EditorCanvas from './EditorCanvas';
 import FloorPlanPanel from './FloorPlanPanel';
 import ScaleCalibrationPanel from './ScaleCalibrationPanel';
 import ScanPanel from './ScanPanel';
+import LabelQueuePanel from './LabelQueuePanel';
 import useFloorPlanSource from '../../hooks/useFloorPlanSource';
 import {
   BUTTON, Card, ErrorNotice, INPUT, PageHeader,
@@ -35,6 +36,9 @@ import {
 import { findLinkedNodes } from '../../services/graphBuilder';
 import { getCanvasSize } from '../../services/routeUtils';
 import { describeFirestoreError } from '../../services/adminService';
+import {
+  categoryGroupsForType, formatKeywords, getCategory, isPlace, parseKeywords,
+} from '../../services/roomCategories';
 
 const EMPTY_TOPOLOGY = Object.freeze({ nodes: [], edges: [] });
 const SNAP_SIZE = 10;
@@ -221,6 +225,69 @@ function VerticalLinkPanel({
   );
 }
 
+/** Optional visitor-facing details of a room, restroom or entrance (roadmap step 4). */
+function PlaceDetails({ node, onUpdate }) {
+  const groups = categoryGroupsForType(node.type);
+  const text = (value) => (value.trim() === '' ? undefined : value.trim());
+  return (
+    <section aria-labelledby="place-details-heading" className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+      <h3 id="place-details-heading" className="text-sm font-semibold text-slate-800">Details for visitors</h3>
+      <CommitInput
+        id="node-room-number"
+        label="Room number"
+        value={node.room_number}
+        onCommit={(value) => onUpdate({ room_number: text(value) })}
+      />
+      {groups.length > 0 && (
+        <div>
+          <label htmlFor="node-category" className="mb-1 block text-sm font-medium text-slate-700">Category</label>
+          <select
+            id="node-category"
+            value={node.category ?? ''}
+            onChange={(event) => {
+              const category = event.target.value || undefined;
+              // Staff-only rooms are hidden from visitors by default (can be undone).
+              onUpdate(getCategory(category)?.staffOnly ? { category, hidden: true } : { category });
+            }}
+            className={INPUT}
+          >
+            <option value="">No category</option>
+            {groups.map((group) => (
+              <optgroup key={group.id} label={group.label}>
+                {group.categories.map((category) => (
+                  <option key={category.id} value={category.id}>{category.label}</option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        </div>
+      )}
+      <CommitInput
+        id="node-department"
+        label="Department"
+        value={node.department}
+        onCommit={(value) => onUpdate({ department: text(value) })}
+      />
+      <CommitInput
+        id="node-keywords"
+        label="Search keywords"
+        value={formatKeywords(node.keywords)}
+        help="Comma separated, e.g. Dean, Dr. Rahman. Visitors can search for these."
+        onCommit={(value) => {
+          const keywords = parseKeywords(value);
+          onUpdate({ keywords: keywords.length > 0 ? keywords : undefined });
+        }}
+      />
+      <Checkbox
+        label="Hide from visitors"
+        checked={node.hidden === true}
+        help="Still used for routing, but not offered as a start or destination."
+        onChange={(value) => onUpdate({ hidden: value || undefined })}
+      />
+    </section>
+  );
+}
+
 function NodePanel({
   node, topology, transitionSuggestions, onUpdate, onTypeChange, onDelete, onConnect, onSelectEdge, onDeleteEdge,
   verticalLinkPanel = null,
@@ -274,6 +341,7 @@ function NodePanel({
           {verticalLinkPanel}
         </>
       )}
+      {isPlace(node) && <PlaceDetails node={node} onUpdate={onUpdate} />}
       {node.type === 'elevator' && (
         <Checkbox
           label="Out of service"
@@ -1126,6 +1194,14 @@ export default function Editor() {
               disabled={floorOperationBusy}
             />
           )}
+
+          <LabelQueuePanel
+            nodes={topology.nodes}
+            selectedNode={selectedNode}
+            onSelect={(id) => setSelection({ kind: 'node', id })}
+            onUpdate={updateNode}
+            onTypeChange={changeNodeType}
+          />
 
           <Card title={selectedNode ? 'Node properties' : selectedEdge ? 'Connection properties' : 'Properties'}>
             {selectedNode && (

@@ -734,6 +734,36 @@ export const scanFloorPlan = (image, options = {}) => {
         }
       }
     }
+    // In a rectangle every point of the centre line is equally far from the
+    // walls; use the middle of those most-central pixels (snapped to one of
+    // them, so the point stays inside L-shaped rooms) as the room's centre.
+    let sx = 0;
+    let sy = 0;
+    let count = 0;
+    const central = [];
+    for (let y = component.minY; y <= component.maxY; y += 1) {
+      for (let x = component.minX; x <= component.maxX; x += 1) {
+        const i = y * w + x;
+        if (labels[i] === component.id && wallDistance[i] >= maxDistance - 1) {
+          sx += x;
+          sy += y;
+          count += 1;
+          central.push(i);
+        }
+      }
+    }
+    if (count > 0) {
+      const cx = sx / count;
+      const cy = sy / count;
+      let best = Infinity;
+      central.forEach((i) => {
+        const d = (i % w - cx) ** 2 + (Math.floor(i / w) - cy) ** 2;
+        if (d < best) {
+          best = d;
+          pole = i;
+        }
+      });
+    }
     // Closing door gaps shrank the region by doorRadius on every side; undo
     // that before comparing length and width, or narrow rooms look long.
     const shrunkWidth = Math.max(1, 2 * (maxDistance - doorRadius));
