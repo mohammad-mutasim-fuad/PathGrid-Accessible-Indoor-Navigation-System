@@ -1,0 +1,205 @@
+import { useId, useRef, useState } from 'react';
+import {
+  Eye, EyeOff, ImageUp, LoaderCircle, Ruler, Trash,
+} from 'lucide-react';
+import { useAdminData } from './AdminDataContext';
+import { BUTTON, Card, ErrorNotice } from './AdminUi';
+import { describeFirestoreError } from '../../services/adminService';
+import {
+  ACCEPTED_PLAN_EXTENSIONS, isFloorPlanPointer, prepareFloorPlan, validatePlanFile,
+} from '../../services/floorPlanService';
+
+const kilobytes = (base64) => Math.round((base64.length * 3) / 4 / 1024);
+
+/**
+ * Editor side panel for the current floor's plan image: upload / replace /
+ * remove, show/hide and opacity, plus the building scale and a shortcut to
+ * the calibration tool.
+ *
+ * Uploading reloads the building, so it is only allowed when the floor has
+ * no unsaved edits (they would otherwise be discarded by the reload).
+ */
+export default function FloorPlanPanel({
+  floorNumber,
+  floorSaved,
+  floorPlanUrl,
+  planStatus,
+  dirty,
+  disabled = false,
+  showPlan,
+  onShowPlanChange,
+  opacity,
+  onOpacityChange,
+  unitsPerMeter,
+  isScaleSet,
+  onCalibrate,
+  onBusyChange,
+}) {
+  const { uploadFloorPlan, removeFloorPlan, mode } = useAdminData();
+  const inputRef = useRef(null);
+  const opacityId = useId();
+  const [state, setState] = useState({ status: 'idle', message: '' });
+
+  const hasPlan = Boolean(floorPlanUrl);
+  const isStoredPlan = isFloorPlanPointer(floorPlanUrl);
+  const busy = state.status === 'processing' || state.status === 'uploading' || state.status === 'removing';
+
+  let blockedReason = '';
+  if (!floorSaved) blockedReason = `Save Floor ${floorNumber} first, then upload its plan.`;
+  else if (dirty) blockedReason = `Save or discard your changes on Floor ${floorNumber} first.`;
+
+  const run = async (status, task) => {
+    setState({ status, message: '' });
+    onBusyChange?.(true);
+    try {
+      await task();
+    } catch (error) {
+      setState({ status: 'error', message: error?.code ? describeFirestoreError(error) : error.message });
+    } finally {
+      onBusyChange?.(false);
+    }
+  };
+
+  const handleFile = async (file) => {
+    if (!file) return;
+    const invalid = validatePlanFile(file);
+    if (invalid) {
+      setState({ status: 'error', message: invalid });
+      return;
+    }
+    if (hasPlan
+      // eslint-disable-next-line no-alert
+      && !window.confirm(`Replace the floor plan of Floor ${floorNumber}? Nodes keep their current positions.`)) {
+      return;
+    }
+    await run('processing', async () => {
+      const plan = await prepareFloorPlan(file);
+      setState({ status: 'uploading', message: '' });
+      await uploadFloorPlan(floorNumber, plan);
+      setState({
+        status: 'done',
+        message: `Floor plan saved: ${plan.width} × ${plan.height} px, ${kilobytes(plan.data)} KB`
+          + `${mode === 'demo' ? ' (demo session only)' : ''}.`,
+      });
+    });
+  };
+
+  const handleRemove = async () => {
+    // eslint-disable-next-line no-alert
+    if (!window.confirm(`Remove the floor plan image from Floor ${floorNumber}? Nodes and connections are not affected.`)) return;
+    await run('removing', async () => {
+      await removeFloorPlan(floorNumber);
+      setState({ status: 'done', message: `Floor plan removed from Floor ${floorNumber}.` });
+    });
+  };
+
+  const busyLabel = {
+    processing: 'Compressing image…',
+    uploading: 'Uploading…',
+    removing: 'Removing…',
+  }[state.status];
+
+  return (
+    <Card title="Floor plan" icon={ImageUp}>
+      <div className="space-y-4 text-sm">
+        <p className="text-slate-700">
+          {hasPlan && planStatus === 'loading' && 'Loading the floor plan…'}
+          {hasPlan && planStatus === 'error' && 'The floor plan image could not be loaded.'}
+          {hasPlan && planStatus === 'ready' && `Floor ${floorNumber} has a floor plan${isStoredPlan ? '' : ' (external image link)'}.`}
+          {!hasPlan && `Upload a PNG, JPEG or WebP image of Floor ${floorNumber} to trace rooms and corridors on top of it.`}
+        </p>
+
+        <input
+          ref={inputRef}
+          type="file"
+          accept={ACCEPTED_PLAN_EXTENSIONS}
+          className="sr-only"
+          tabIndex={-1}
+          aria-label={`Floor plan image file for Floor ${floorNumber}`}
+          onChange={(event) => {
+            const [file] = event.target.files ?? [];
+            // Reset so choosing the same file again still triggers a change.
+            // eslint-disable-next-line no-param-reassign
+            event.target.value = '';
+            handleFile(file);
+          }}
+        />
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => inputRef.current?.click()}
+            disabled={disabled || busy || Boolean(blockedReason)}
+            title={blockedReason || undefined}
+            className={BUTTON.secondary}
+          >
+            {busy && state.status !== 'removing'
+              ? <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />
+              : <ImageUp aria-hidden="true" className="h-4 w-4" />}
+            {busy && state.status !== 'removing' ? busyLabel : hasPlan ? 'Replace plan' : 'Upload floor plan'}
+          </button>
+          {hasPlan && (
+            <button
+              type="button"
+              onClick={handleRemove}
+              disabled={disabled || busy || Boolean(blockedReason)}
+              title={blockedReason || undefined}
+              className={`${BUTTON.secondary} text-red-800 hover:bg-red-50`}
+            >
+              {state.status === 'removing'
+                ? <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />
+                : <Trash aria-hidden="true" className="h-4 w-4" />}
+              {state.status === 'removing' ? busyLabel : 'Remove'}
+            </button>
+          )}
+        </div>
+        {blockedReason && !busy && <p className="text-xs text-slate-600">{blockedReason}</p>}
+        {state.status === 'done' && <p role="status" className="font-medium text-emerald-800">{state.message}</p>}
+        {state.status === 'error' && <ErrorNotice message={state.message} />}
+
+        {hasPlan && (
+          <div className="space-y-3 border-t border-slate-200 pt-3">
+            <button
+              type="button"
+              onClick={() => onShowPlanChange(!showPlan)}
+              aria-pressed={showPlan}
+              className={`${BUTTON.secondary} h-9`}
+            >
+              {showPlan ? <EyeOff aria-hidden="true" className="h-4 w-4" /> : <Eye aria-hidden="true" className="h-4 w-4" />}
+              {showPlan ? 'Hide plan' : 'Show plan'}
+            </button>
+            <div>
+              <label htmlFor={opacityId} className="mb-1 flex justify-between font-medium text-slate-700">
+                <span>Plan opacity</span>
+                <span className="tabular-nums text-slate-500">{`${Math.round(opacity * 100)}%`}</span>
+              </label>
+              <input
+                id={opacityId}
+                type="range"
+                min="0.2"
+                max="1"
+                step="0.05"
+                value={opacity}
+                disabled={!showPlan}
+                onChange={(event) => onOpacityChange(Number(event.target.value))}
+                className="w-full accent-blue-700"
+              />
+            </div>
+          </div>
+        )}
+
+        <div className="space-y-2 border-t border-slate-200 pt-3">
+          <p className="text-slate-700">
+            <span className="font-medium">Scale: </span>
+            {isScaleSet
+              ? `${unitsPerMeter} map units = 1 m`
+              : `not calibrated (assuming ${unitsPerMeter} map units = 1 m)`}
+          </p>
+          <button type="button" onClick={onCalibrate} disabled={disabled} className={`${BUTTON.secondary} h-9`}>
+            <Ruler aria-hidden="true" className="h-4 w-4" />
+            Calibrate scale
+          </button>
+        </div>
+      </div>
+    </Card>
+  );
+}

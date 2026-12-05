@@ -6,13 +6,19 @@
 import {
   buildBuildingGraph, isVerticalNode, transitionGroupKey, validateTopology,
 } from './graphBuilder';
+import { computeEdgeWeight } from './distance';
+
+// Distance & scale helpers live in distance.js (shared with the public bundle);
+// re-exported here so editor code keeps a single import.
+export {
+  computeEdgeWeight, computeUnitsPerMeter, MAX_UNITS_PER_METER, MIN_UNITS_PER_METER, rescaleTopology,
+} from './distance';
 
 export const NODE_TYPES = Object.freeze(['room', 'corridor', 'entrance', 'restroom', 'elevator', 'stairs']);
 export const EDGE_TYPES = Object.freeze(['corridor', 'ramp', 'stairs', 'elevator']);
 export const TRANSITION_TYPES = Object.freeze(['elevator', 'stairs']);
 
 const HISTORY_LIMIT = 50;
-const DEFAULT_UNITS_PER_METER = 10;
 
 const ID_CODES = {
   room: 'ROOM',
@@ -54,11 +60,6 @@ export const nextTransitionId = (type, takenTransitionIds) => {
   return `${prefix}${n}`;
 };
 
-/** Edge weight in metres from node coordinates, rounded to 0.1 m. */
-export const computeEdgeWeight = (a, b, unitsPerMeter = DEFAULT_UNITS_PER_METER) => {
-  const scale = unitsPerMeter > 0 ? unitsPerMeter : DEFAULT_UNITS_PER_METER;
-  return Math.round((Math.hypot(a.x - b.x, a.y - b.y) / scale) * 10) / 10;
-};
 
 /* ------------------------------------------------------------------------- */
 /* Node construction                                                          */

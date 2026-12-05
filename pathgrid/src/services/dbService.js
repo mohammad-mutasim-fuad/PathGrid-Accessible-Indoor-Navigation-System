@@ -4,6 +4,7 @@
  * Collections:
  *   buildings/{building_id}            building metadata + isMapUpdated flag
  *   floors/{building_id}_FL{nn}        one document per floor, packed graph_topology
+ *   floor_plans/{building_id}_FL{nn}   compressed floor plan image (see floorPlanService)
  *
  * Public reads fall back to src/data/mockMapData.json when Firebase is not
  * configured or the network/cache cannot serve the request. Admin writes
@@ -24,8 +25,15 @@ import { db, isFirebaseConfigured, requireDb } from './firebase';
 import {
   buildBuildingGraph, floorDocId, getNextFloorNumber, planFloorDeletion, validateTopology,
 } from './graphBuilder';
+import {
+  canvasSizeWithPlan, FLOOR_PLANS_COLLECTION, floorPlanPointer, MAX_PLAN_DATA_CHARS, STORED_PLAN_TYPES,
+} from './floorPlanService';
+import {
+  MAX_UNITS_PER_METER, MIN_UNITS_PER_METER, rescaleTopology,
+} from './distance';
 import mockMapData from '../data/mockMapData.json';
 
+export { FLOOR_PLANS_COLLECTION };
 export const BUILDINGS_COLLECTION = 'buildings';
 export const FLOORS_COLLECTION = 'floors';
 
@@ -461,12 +469,142 @@ export const deleteFloor = async (buildingId, floorNumber) => {
     });
 
     transaction.delete(target.ref);
+    // A deleted floor's plan image goes with it (no-op when there is none).
+    transaction.delete(doc(firestore, FLOOR_PLANS_COLLECTION, floorDocId(buildingId, floorNumber)));
     transaction.update(bRef, { ...plan.buildingChanges, ...mapUpdatedFields() });
     return {
       deletedFloor: floorNumber,
       remainingFloors: plan.remainingFloors,
       nextActiveFloor: plan.nextActiveFloor,
     };
+  });
+};
+
+/* ------------------------------------------------------------------------- */
+/* Floor plans & scale                                                        */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * Reads a stored floor plan ({ mime_type, data, width, height, ... }) by its
+ * document id, or null when there is none / Firebase is not configured.
+ * Public: visitors need the plan to see the map.
+ */
+export const getFloorPlan = async (docId) => {
+  if (!isFirebaseConfigured || !docId) return null;
+  const snap = await getDoc(doc(db, FLOOR_PLANS_COLLECTION, docId));
+  return snap.exists() ? snap.data() : null;
+};
+
+const assertStorablePlan = (plan) => {
+  if (!plan || !STORED_PLAN_TYPES.includes(plan.mime_type)) throw new TypeError('Unsupported floor plan image type.');
+  if (typeof plan.data !== 'string' || plan.data.length === 0 || plan.data.length > MAX_PLAN_DATA_CHARS) {
+    throw new RangeError('The floor plan image is empty or too large to store.');
+  }
+  if (!Number.isInteger(plan.width) || !Number.isInteger(plan.height) || plan.width < 1 || plan.height < 1) {
+    throw new RangeError('The floor plan image has invalid dimensions.');
+  }
+};
+
+/**
+ * Stores a prepared floor plan (see floorPlanService.prepareFloorPlan) for an
+ * existing floor, points the floor at it, and grows the building canvas so
+ * the whole plan is visible, in one transaction.
+ *
+ * @returns {Promise<{ pointer: string, canvas_width: number, canvas_height: number }>}
+ */
+export const saveFloorPlan = async (buildingId, floorNumber, plan) => {
+  assertBuildingId(buildingId);
+  assertStorablePlan(plan);
+  const firestore = requireDb();
+  const docId = floorDocId(buildingId, floorNumber);
+
+  const existing = await getDocs(
+    query(collection(firestore, FLOORS_COLLECTION), where('building_id', '==', buildingId)),
+  );
+  const floorRefs = existing.docs.map((floorDoc) => floorDoc.ref);
+
+  return runTransaction(firestore, async (transaction) => {
+    const bRef = buildingRef(firestore, buildingId);
+    const [buildingSnap, ...floorSnaps] = await Promise.all([
+      transaction.get(bRef),
+      ...floorRefs.map((ref) => transaction.get(ref)),
+    ]);
+    if (!buildingSnap.exists()) throw new Error(`Building "${buildingId}" was not found.`);
+    const floors = floorSnaps.filter((snap) => snap.exists()).map((snap) => normalizeFloor(snap.id, snap.data()));
+    if (!floors.some((floor) => floor.floor_number === floorNumber)) {
+      throw new Error(`Floor ${floorNumber} has not been saved yet. Save the floor first, then upload its plan.`);
+    }
+
+    const updatedAt = new Date().toISOString();
+    const pointer = floorPlanPointer(docId, Date.parse(updatedAt));
+    const canvas = canvasSizeWithPlan(normalizeBuilding(buildingSnap.id, buildingSnap.data()), floors, plan);
+
+    transaction.set(doc(firestore, FLOOR_PLANS_COLLECTION, docId), {
+      building_id: buildingId,
+      floor_number: floorNumber,
+      mime_type: plan.mime_type,
+      data: plan.data,
+      width: plan.width,
+      height: plan.height,
+      updated_at: updatedAt,
+    });
+    transaction.update(floorRef(firestore, buildingId, floorNumber), { floor_plan_image_url: pointer });
+    transaction.update(bRef, { ...canvas, ...mapUpdatedFields() });
+    return { pointer, ...canvas };
+  });
+};
+
+/** Removes a floor's plan image and clears the floor's pointer. */
+export const removeFloorPlan = async (buildingId, floorNumber) => {
+  assertBuildingId(buildingId);
+  const firestore = requireDb();
+  const batch = writeBatch(firestore);
+  batch.delete(doc(firestore, FLOOR_PLANS_COLLECTION, floorDocId(buildingId, floorNumber)));
+  batch.update(floorRef(firestore, buildingId, floorNumber), { floor_plan_image_url: '' });
+  batch.update(buildingRef(firestore, buildingId), mapUpdatedFields());
+  await batch.commit();
+};
+
+const DEFAULT_SCALE = 10;
+
+/**
+ * Sets the building scale (map units per metre) and re-weights every floor's
+ * auto-computed edge distances to match, in one transaction. Distances an
+ * admin typed in by hand are kept (see topologyEditor.rescaleTopology).
+ *
+ * @returns {Promise<{ unitsPerMeter: number, rescaled: number, kept: number }>}
+ */
+export const saveBuildingScale = async (buildingId, unitsPerMeter) => {
+  assertBuildingId(buildingId);
+  if (!Number.isFinite(unitsPerMeter) || unitsPerMeter < MIN_UNITS_PER_METER || unitsPerMeter > MAX_UNITS_PER_METER) {
+    throw new RangeError(`units_per_meter must be between ${MIN_UNITS_PER_METER} and ${MAX_UNITS_PER_METER}.`);
+  }
+  const firestore = requireDb();
+  const existing = await getDocs(
+    query(collection(firestore, FLOORS_COLLECTION), where('building_id', '==', buildingId)),
+  );
+  const floorRefs = existing.docs.map((floorDoc) => floorDoc.ref);
+
+  return runTransaction(firestore, async (transaction) => {
+    const bRef = buildingRef(firestore, buildingId);
+    const [buildingSnap, ...floorSnaps] = await Promise.all([
+      transaction.get(bRef),
+      ...floorRefs.map((ref) => transaction.get(ref)),
+    ]);
+    if (!buildingSnap.exists()) throw new Error(`Building "${buildingId}" was not found.`);
+    const oldScale = buildingSnap.data().units_per_meter > 0 ? buildingSnap.data().units_per_meter : DEFAULT_SCALE;
+
+    let rescaled = 0;
+    let kept = 0;
+    floorSnaps.filter((snap) => snap.exists()).forEach((snap) => {
+      const floor = normalizeFloor(snap.id, snap.data());
+      const result = rescaleTopology(floor.graph_topology, oldScale, unitsPerMeter);
+      rescaled += result.rescaled;
+      kept += result.kept;
+      if (result.rescaled > 0) transaction.update(snap.ref, { graph_topology: result.topology });
+    });
+    transaction.update(bRef, { units_per_meter: unitsPerMeter, ...mapUpdatedFields() });
+    return { unitsPerMeter, rescaled, kept };
   });
 };
 

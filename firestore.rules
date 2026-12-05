@@ -84,6 +84,25 @@ service cloud.firestore {
         && (!('graph_topology' in data) || isValidTopology(data.graph_topology));
     }
 
+    // Compressed floor plan images (see src/services/floorPlanService.js).
+    // Same id as the floor document; base64 data stays under the 1 MiB
+    // document limit.
+    function isValidFloorPlan(planId) {
+      let data = request.resource.data;
+      return data.keys().hasOnly([
+          'building_id', 'floor_number', 'mime_type', 'data', 'width', 'height', 'updated_at'
+        ])
+        && data.building_id is string
+        && data.floor_number is int && data.floor_number >= 0 && data.floor_number <= 200
+        && planId == expectedFloorId(data)
+        && existsAfter(/databases/$(database)/documents/floors/$(planId))
+        && data.mime_type in ['image/webp', 'image/jpeg', 'image/png']
+        && data.data is string && data.data.size() > 0 && data.data.size() <= 950000
+        && data.width is int && data.width >= 1 && data.width <= 10000
+        && data.height is int && data.height >= 1 && data.height <= 10000
+        && data.updated_at is string && data.updated_at.size() <= 40;
+    }
+
     // Identity fields may never change once written.
     function keepsField(field) {
       return request.resource.data[field] == resource.data[field];
@@ -102,6 +121,14 @@ service cloud.firestore {
       allow read: if true;
       allow create: if isAdmin() && isValidFloor(floorId);
       allow update: if isAdmin() && isValidFloor(floorId)
+        && keepsField('building_id') && keepsField('floor_number');
+      allow delete: if isAdmin();
+    }
+
+    match /floor_plans/{planId} {
+      allow read: if true;
+      allow create: if isAdmin() && isValidFloorPlan(planId);
+      allow update: if isAdmin() && isValidFloorPlan(planId)
         && keepsField('building_id') && keepsField('floor_number');
       allow delete: if isAdmin();
     }

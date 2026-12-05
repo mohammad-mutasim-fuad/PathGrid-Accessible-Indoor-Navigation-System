@@ -5,6 +5,8 @@ import {
   planVerticalLink,
   planVerticalUnlink,
   computeEdgeWeight,
+  computeUnitsPerMeter,
+  rescaleTopology,
   createNode,
   editorReducer,
   initEditorState,
@@ -286,5 +288,53 @@ describe('cross-floor link planning', () => {
     const topology = { nodes: [elevator('E1', 'SHAFT')], edges: [] };
     expect(validateFloorForBuilding(others, 1, topology).join('\n'))
       .toMatch(/Elevators and stairs cannot share an id/);
+  });
+});
+
+describe('scale calibration', () => {
+  test('computeUnitsPerMeter turns a measured line into map units per metre', () => {
+    expect(computeUnitsPerMeter(412, 12)).toBe(34.333);
+    expect(computeUnitsPerMeter(100, 10)).toBe(10);
+  });
+
+  test('computeUnitsPerMeter rejects unusable measurements', () => {
+    expect(() => computeUnitsPerMeter(0, 5)).toThrow(/two different points/);
+    expect(() => computeUnitsPerMeter(100, 0)).toThrow(/real length/);
+    expect(() => computeUnitsPerMeter(100, Number.NaN)).toThrow(/real length/);
+    expect(() => computeUnitsPerMeter(1, 1000)).toThrow(/outside the supported range/);
+    expect(() => computeUnitsPerMeter(100000, 1)).toThrow(/outside the supported range/);
+  });
+
+  const topology = {
+    nodes: [
+      { id: 'A', x: 0, y: 0, type: 'corridor' },
+      { id: 'B', x: 300, y: 400, type: 'corridor' },
+      { id: 'C', x: 300, y: 0, type: 'room' },
+    ],
+    edges: [
+      { source: 'A', target: 'B', type: 'corridor', weight: 50 }, // auto at 10 u/m (500 units)
+      { source: 'A', target: 'C', type: 'corridor', weight: 99 }, // typed in by hand
+      { source: 'B', target: 'C', type: 'corridor' }, // no weight yet
+      { source: 'A', target: 'GONE', type: 'corridor', weight: 3 },
+    ],
+  };
+
+  test('rescaleTopology recomputes auto distances and keeps hand-entered ones', () => {
+    const result = rescaleTopology(topology, 10, 20);
+    expect(result.topology.edges.map((e) => e.weight)).toEqual([25, 99, 20, 3]);
+    expect(result).toMatchObject({ rescaled: 2, kept: 1 });
+    expect(result.topology.nodes).toBe(topology.nodes);
+    // Input is not mutated.
+    expect(topology.edges[0].weight).toBe(50);
+  });
+
+  test('rescaleTopology tolerates rounding and empty floors', () => {
+    const rounded = { nodes: topology.nodes, edges: [{ source: 'A', target: 'B', weight: 50.1 }] };
+    expect(rescaleTopology(rounded, 10, 5).topology.edges[0].weight).toBe(100);
+    expect(rescaleTopology(undefined, 10, 5)).toEqual({ topology: { nodes: [], edges: [] }, rescaled: 0, kept: 0 });
+    // Same scale: only the edge that had no weight yet gets one.
+    const same = rescaleTopology(topology, 10, 10);
+    expect(same.rescaled).toBe(1);
+    expect(same.topology.edges.map((e) => e.weight)).toEqual([50, 99, 40, 3]);
   });
 });

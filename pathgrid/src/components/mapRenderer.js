@@ -29,11 +29,19 @@ const roundedRect = (ctx, x, y, w, h, r) => {
   ctx.closePath();
 };
 
-const drawBackground = (ctx, width, height, image) => {
+/**
+ * Floor plans are drawn at (0, 0) at their natural pixel size: map units are
+ * plan pixels, so nodes placed on a plan stay aligned with it whatever the
+ * building canvas size is.
+ */
+const drawBackground = (ctx, width, height, image, imageOpacity = 1) => {
   ctx.fillStyle = C.background;
   ctx.fillRect(0, 0, width, height);
   if (image) {
-    ctx.drawImage(image, 0, 0, width, height);
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, Math.max(0, imageOpacity));
+    ctx.drawImage(image, 0, 0, image.naturalWidth || width, image.naturalHeight || height);
+    ctx.restore();
     return;
   }
   ctx.strokeStyle = C.grid;
@@ -293,15 +301,15 @@ export const drawEndpointMarker = (ctx, node, kind) => {
 /**
  * Draws a complete floor.
  * @param {CanvasRenderingContext2D} ctx
- * @param {{ width, height, nodes, edges, routeSegments, startNodeId, targetNodeId, image }} scene
+ * @param {{ width, height, nodes, edges, routeSegments, startNodeId, targetNodeId, image, imageOpacity? }} scene
  */
 export const drawFloor = (ctx, scene) => {
   const {
-    width, height, nodes, edges, routeSegments, startNodeId, targetNodeId, image,
+    width, height, nodes, edges, routeSegments, startNodeId, targetNodeId, image, imageOpacity = 1,
   } = scene;
   const nodeById = new Map(nodes.map((node) => [node.id, node]));
 
-  drawBackground(ctx, width, height, image);
+  drawBackground(ctx, width, height, image, imageOpacity);
   drawEdges(ctx, edges, nodeById);
   drawRoute(ctx, routeSegments);
   nodes.forEach((node) => drawNodeSymbol(ctx, node));

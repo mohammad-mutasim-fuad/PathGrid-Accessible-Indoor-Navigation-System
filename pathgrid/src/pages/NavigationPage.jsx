@@ -6,7 +6,10 @@ import MapCanvas from '../components/MapCanvas';
 import FloorPicker from '../components/FloorPicker';
 import RoomSelector from '../components/RoomSelector';
 import { findShortestPath } from '../services/aStarEngine';
-import { listBuildings, loadBuildingGraph, subscribeToMapUpdates } from '../services/dbService';
+import {
+  getFloorPlan, listBuildings, loadBuildingGraph, subscribeToMapUpdates,
+} from '../services/dbService';
+import useFloorPlanSource from '../hooks/useFloorPlanSource';
 import {
   describeRouteFailure,
   getCanvasSize,
@@ -128,8 +131,11 @@ export default function NavigationPage() {
     () => getCanvasSize(buildingData?.building, graph?.nodes),
     [buildingData, graph],
   );
-  const floorPlanImageUrl = buildingData?.floors
-    .find((floor) => floor.floor_number === activeFloor)?.floor_plan_image_url ?? '';
+  // Uploaded plans are stored in Firestore; the floor holds a pointer to them.
+  const floorPlan = useFloorPlanSource(
+    buildingData?.floors.find((floor) => floor.floor_number === activeFloor)?.floor_plan_image_url ?? '',
+    getFloorPlan,
+  );
 
   // The route is recomputed whenever the request or the graph changes, so a
   // facility update or a wheelchair toggle re-routes automatically.
@@ -285,7 +291,7 @@ export default function NavigationPage() {
                 targetNodeId={targetNodeId}
                 width={canvasSize.width}
                 height={canvasSize.height}
-                floorPlanImageUrl={floorPlanImageUrl}
+                floorPlanImageUrl={floorPlan.src}
               />
 
               <FloorPicker

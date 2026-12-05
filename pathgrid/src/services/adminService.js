@@ -11,6 +11,10 @@ import {
   addFloor,
   deleteFloor,
   getBuilding,
+  getFloorPlan,
+  removeFloorPlan,
+  saveBuildingScale,
+  saveFloorPlan,
   getBuildingFloors,
   listBuildings,
   normalizeBuilding,
@@ -20,7 +24,11 @@ import {
   setElevatorOutOfService,
 } from './dbService';
 import { applyEdgeOutOfService, applyElevatorOutOfService, applyLinkedNodeUpdates } from './topologyEditor';
-import { getNextFloorNumber, planFloorDeletion } from './graphBuilder';
+import { floorDocId, getNextFloorNumber, planFloorDeletion } from './graphBuilder';
+import { canvasSizeWithPlan, floorPlanPointer } from './floorPlanService';
+import {
+  MAX_UNITS_PER_METER, MIN_UNITS_PER_METER, rescaleTopology,
+} from './distance';
 import mockMapData from '../data/mockMapData.json';
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -95,6 +103,13 @@ export const liveAdminRepository = Object.freeze({
   addFloor: (buildingId) => addFloor(buildingId),
   /** Deletes a floor and updates total_floors / default_floor atomically. */
   deleteFloor: (buildingId, floorNumber) => deleteFloor(buildingId, floorNumber),
+  /** Reads a stored floor plan document by id (null when none). */
+  getFloorPlan: (docId) => getFloorPlan(docId),
+  /** Stores a prepared floor plan for an existing floor. */
+  saveFloorPlan: (buildingId, floorNumber, plan) => saveFloorPlan(buildingId, floorNumber, plan),
+  removeFloorPlan: (buildingId, floorNumber) => removeFloorPlan(buildingId, floorNumber),
+  /** Sets units_per_meter and re-weights auto-computed distances on every floor. */
+  saveBuildingScale: (buildingId, unitsPerMeter) => saveBuildingScale(buildingId, unitsPerMeter),
 });
 
 /**
@@ -103,6 +118,8 @@ export const liveAdminRepository = Object.freeze({
  */
 export const createDemoAdminRepository = (seed = mockMapData) => {
   const store = clone(seed);
+  // Floor plan documents by id, like the live `floor_plans` collection.
+  const plans = new Map();
 
   const findBuilding = (buildingId) => {
     const building = store.buildings.find((b) => b.building_id === buildingId);
@@ -207,6 +224,7 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
         building,
       });
       replaceFloors(buildingId, floors.filter((floor) => floor.floor_number !== floorNumber));
+      plans.delete(floorDocId(buildingId, floorNumber));
       Object.assign(building, plan.buildingChanges);
       touch(building);
       return {
@@ -215,8 +233,64 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
         nextActiveFloor: plan.nextActiveFloor,
       };
     },
+    getFloorPlan: async (docId) => (plans.has(docId) ? clone(plans.get(docId)) : null),
+    /** Mirrors dbService.saveFloorPlan in memory. */
+    saveFloorPlan: async (buildingId, floorNumber, plan) => {
+      const building = findBuilding(buildingId);
+      const floors = buildingFloors(buildingId);
+      const floor = floors.find((f) => f.floor_number === floorNumber);
+      if (!floor) throw new Error(`Floor ${floorNumber} has not been saved yet. Save the floor first, then upload its plan.`);
+      const docId = floorDocId(buildingId, floorNumber);
+      const updatedAt = new Date().toISOString();
+      // Date.now() alone could repeat within one millisecond in tests.
+      const version = Math.max(Date.parse(updatedAt), (plans.get(docId)?.version ?? 0) + 1);
+      plans.set(docId, {
+        building_id: buildingId,
+        floor_number: floorNumber,
+        mime_type: plan.mime_type,
+        data: plan.data,
+        width: plan.width,
+        height: plan.height,
+        updated_at: updatedAt,
+        version,
+      });
+      const pointer = floorPlanPointer(docId, version);
+      floor.floor_plan_image_url = pointer;
+      const canvas = canvasSizeWithPlan(building, floors, plan);
+      Object.assign(building, canvas);
+      touch(building);
+      return { pointer, ...canvas };
+    },
+    removeFloorPlan: async (buildingId, floorNumber) => {
+      const building = findBuilding(buildingId);
+      const floor = buildingFloors(buildingId).find((f) => f.floor_number === floorNumber);
+      if (!floor) throw new Error(`Floor ${floorNumber} of "${buildingId}" was not found.`);
+      plans.delete(floorDocId(buildingId, floorNumber));
+      floor.floor_plan_image_url = '';
+      touch(building);
+    },
+    /** Mirrors dbService.saveBuildingScale in memory. */
+    saveBuildingScale: async (buildingId, unitsPerMeter) => {
+      if (!Number.isFinite(unitsPerMeter) || unitsPerMeter < MIN_UNITS_PER_METER || unitsPerMeter > MAX_UNITS_PER_METER) {
+        throw new RangeError(`units_per_meter must be between ${MIN_UNITS_PER_METER} and ${MAX_UNITS_PER_METER}.`);
+      }
+      const building = findBuilding(buildingId);
+      const oldScale = building.units_per_meter > 0 ? building.units_per_meter : 10;
+      let rescaled = 0;
+      let kept = 0;
+      replaceFloors(buildingId, buildingFloors(buildingId).map((floor) => {
+        const result = rescaleTopology(floor.graph_topology, oldScale, unitsPerMeter);
+        rescaled += result.rescaled;
+        kept += result.kept;
+        return { ...floor, graph_topology: result.topology };
+      }));
+      building.units_per_meter = unitsPerMeter;
+      touch(building);
+      return { unitsPerMeter, rescaled, kept };
+    },
     /** Restores the bundled sample building (mirrors the live seed). */
     seedSampleData: async () => {
+      plans.clear();
       const fresh = clone(mockMapData);
       store.buildings = fresh.buildings;
       store.floors = fresh.floors;

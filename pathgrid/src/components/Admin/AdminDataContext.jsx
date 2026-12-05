@@ -131,6 +131,28 @@ export function AdminDataProvider({ children }) {
     return { ...result, floors: fresh?.floors ?? [] };
   }, [repository, buildingId, refresh]);
 
+  /** Reads a stored floor plan by document id (from the current data source). */
+  const getFloorPlan = useCallback((docId) => repository.getFloorPlan(docId), [repository]);
+
+  /** Stores a prepared floor plan for `floorNumber`, then reloads the building. */
+  const uploadFloorPlan = useCallback(async (floorNumber, plan) => {
+    const result = await repository.saveFloorPlan(buildingId, floorNumber, plan);
+    await refresh();
+    return result;
+  }, [repository, buildingId, refresh]);
+
+  const removeFloorPlan = useCallback(async (floorNumber) => {
+    await repository.removeFloorPlan(buildingId, floorNumber);
+    await refresh();
+  }, [repository, buildingId, refresh]);
+
+  /** Sets the building scale and re-weights distances; resolves to { unitsPerMeter, rescaled, kept }. */
+  const setBuildingScale = useCallback(async (unitsPerMeter) => {
+    const result = await repository.saveBuildingScale(buildingId, unitsPerMeter);
+    await refresh();
+    return result;
+  }, [repository, buildingId, refresh]);
+
   /** Creates the next floor, reloads the building and resolves to the new floor number. */
   const addFloor = useCallback(async () => {
     const floorNumber = await repository.addFloor(buildingId);
@@ -171,9 +193,14 @@ export function AdminDataProvider({ children }) {
     seedSampleData,
     addFloor,
     deleteFloor,
+    getFloorPlan,
+    uploadFloorPlan,
+    removeFloorPlan,
+    setBuildingScale,
   }), [
     repository.mode, buildings, buildingId, data, status, error, refresh, retry,
     setElevatorOutOfService, setEdgeOutOfService, saveFloorTopology, seedSampleData, addFloor, deleteFloor,
+    getFloorPlan, uploadFloorPlan, removeFloorPlan, setBuildingScale,
   ]);
 
   return <AdminDataContext.Provider value={value}>{children}</AdminDataContext.Provider>;

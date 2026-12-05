@@ -104,6 +104,18 @@ describe('liveAdminRepository delegates to dbService', () => {
     expect(dbService.saveFloorTopology).toHaveBeenCalledWith('ENG_MAIN', 1, topology, {});
   });
 
+  test('floor plan and scale methods', async () => {
+    const plan = { mime_type: 'image/webp', data: 'QUJD', width: 10, height: 10 };
+    dbService.getFloorPlan.mockResolvedValue(plan);
+    await expect(liveAdminRepository.getFloorPlan('ENG_MAIN_FL01')).resolves.toBe(plan);
+    await liveAdminRepository.saveFloorPlan('ENG_MAIN', 1, plan);
+    expect(dbService.saveFloorPlan).toHaveBeenCalledWith('ENG_MAIN', 1, plan);
+    await liveAdminRepository.removeFloorPlan('ENG_MAIN', 1);
+    expect(dbService.removeFloorPlan).toHaveBeenCalledWith('ENG_MAIN', 1);
+    await liveAdminRepository.saveBuildingScale('ENG_MAIN', 25);
+    expect(dbService.saveBuildingScale).toHaveBeenCalledWith('ENG_MAIN', 25);
+  });
+
   test('loadBuilding reads building and floors without mock fallback', async () => {
     dbService.getBuilding.mockResolvedValue({ building_id: 'B' });
     dbService.getBuildingFloors.mockResolvedValue([{ floor_number: 1 }]);
@@ -329,5 +341,60 @@ describe('deleteFloor', () => {
     await repo.deleteFloor('ENG_MAIN', 2);
     const { floors } = await repo.loadBuilding('ENG_MAIN');
     expect(() => buildBuildingGraph(floors)).not.toThrow();
+  });
+});
+
+describe('demo floor plans and scale', () => {
+  const plan = {
+    mime_type: 'image/webp', data: 'QUJD', width: 3000, height: 900,
+  };
+
+  test('saving a plan stores it, points the floor at it and grows the canvas', async () => {
+    const repo = createDemoAdminRepository();
+    const result = await repo.saveFloorPlan('ENG_MAIN', 2, plan);
+    expect(result.pointer).toMatch(/^firestore:floor_plans\/ENG_MAIN_FL02#\d+$/);
+
+    const { building, floors } = await repo.loadBuilding('ENG_MAIN');
+    expect(floors.find((f) => f.floor_number === 2).floor_plan_image_url).toBe(result.pointer);
+    expect(building.canvas_width).toBe(3000);
+    expect(building.isMapUpdated).toBe(true);
+    await expect(repo.getFloorPlan('ENG_MAIN_FL02')).resolves.toMatchObject(plan);
+  });
+
+  test('replacing a plan changes the pointer so maps reload it', async () => {
+    const repo = createDemoAdminRepository();
+    const first = await repo.saveFloorPlan('ENG_MAIN', 1, plan);
+    const second = await repo.saveFloorPlan('ENG_MAIN', 1, { ...plan, data: 'WFla' });
+    expect(second.pointer).not.toBe(first.pointer);
+    await expect(repo.getFloorPlan('ENG_MAIN_FL01')).resolves.toMatchObject({ data: 'WFla' });
+  });
+
+  test('plans need a saved floor; removing and deleting the floor clear them', async () => {
+    const repo = createDemoAdminRepository();
+    await expect(repo.saveFloorPlan('ENG_MAIN', 9, plan)).rejects.toThrow(/Save the floor first/);
+
+    await repo.saveFloorPlan('ENG_MAIN', 1, plan);
+    await repo.removeFloorPlan('ENG_MAIN', 1);
+    await expect(repo.getFloorPlan('ENG_MAIN_FL01')).resolves.toBeNull();
+    expect((await repo.loadBuilding('ENG_MAIN')).floors[0].floor_plan_image_url).toBe('');
+
+    await repo.saveFloorPlan('ENG_MAIN', 3, plan);
+    await repo.deleteFloor('ENG_MAIN', 3);
+    await expect(repo.getFloorPlan('ENG_MAIN_FL03')).resolves.toBeNull();
+  });
+
+  test('setting the scale re-weights every floor and keeps distances entered by hand', async () => {
+    const repo = createDemoAdminRepository();
+    const before = (await repo.loadBuilding('ENG_MAIN')).floors;
+    const result = await repo.saveBuildingScale('ENG_MAIN', 20);
+    expect(result.unitsPerMeter).toBe(20);
+    expect(result.rescaled).toBeGreaterThan(0);
+
+    const { building, floors } = await repo.loadBuilding('ENG_MAIN');
+    expect(building.units_per_meter).toBe(20);
+    const [edgeBefore] = before[0].graph_topology.edges;
+    const [edgeAfter] = floors[0].graph_topology.edges;
+    expect(edgeAfter.weight).toBeCloseTo(edgeBefore.weight / 2, 0);
+    await expect(repo.saveBuildingScale('ENG_MAIN', -1)).rejects.toThrow(RangeError);
   });
 });

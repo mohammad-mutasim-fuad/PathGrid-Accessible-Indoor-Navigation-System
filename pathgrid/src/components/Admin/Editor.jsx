@@ -2,11 +2,14 @@ import {
   useCallback, useEffect, useMemo, useReducer, useRef, useState,
 } from 'react';
 import {
-  CirclePlus, Info, Link2, LoaderCircle, MousePointer2, Move, Plus, Redo2, RotateCcw, Save, Search, Spline, Trash, Undo2,
-  Unlink,
+  CirclePlus, Info, Link2, LoaderCircle, MousePointer2, Move, Plus, Redo2, RotateCcw, Ruler, Save, Search, Spline, Trash,
+  Undo2, Unlink,
 } from 'lucide-react';
 import { useAdminData } from './AdminDataContext';
 import EditorCanvas from './EditorCanvas';
+import FloorPlanPanel from './FloorPlanPanel';
+import ScaleCalibrationPanel from './ScaleCalibrationPanel';
+import useFloorPlanSource from '../../hooks/useFloorPlanSource';
 import {
   BUTTON, Card, ErrorNotice, INPUT, PageHeader,
 } from './AdminUi';
@@ -41,6 +44,7 @@ const TOOLS = [
   { id: 'add', label: 'Add node', icon: CirclePlus, cursor: 'crosshair' },
   { id: 'connect', label: 'Connect', icon: Spline, cursor: 'cell' },
   { id: 'move', label: 'Move', icon: Move, cursor: 'move' },
+  { id: 'measure', label: 'Measure', icon: Ruler, cursor: 'crosshair' },
 ];
 
 const TYPE_LABELS = {
@@ -407,7 +411,7 @@ function EdgePanel({
  */
 export default function Editor() {
   const {
-    building, floors, saveFloorTopology, addFloor, deleteFloor, mode,
+    building, floors, saveFloorTopology, addFloor, deleteFloor, mode, getFloorPlan,
   } = useAdminData();
 
   // Real floor documents only. A building without floors shows an unsaved
@@ -437,6 +441,11 @@ export default function Editor() {
   const deletingFloorRef = useRef(false);
   const [validationErrors, setValidationErrors] = useState([]);
   const [saveState, setSaveState] = useState({ status: 'idle', message: '' });
+  const [showPlan, setShowPlan] = useState(true);
+  const [planOpacity, setPlanOpacity] = useState(0.6);
+  const [measurePoints, setMeasurePoints] = useState([]);
+  // Plan uploads and scale changes reload the building; edits made meanwhile would be lost.
+  const [dataOperationBusy, setDataOperationBusy] = useState(false);
 
   // Node changes on OTHER floors needed by cross-floor links made in this
   // session ([{ floorNumber, nodeId, changes }]); saved atomically with the floor.
@@ -445,6 +454,8 @@ export default function Editor() {
   const { topology } = editor;
   const dirty = isTopologyChanged(topology, savedTopology) || pendingLinks.length > 0;
   const unitsPerMeter = building?.units_per_meter ?? DEFAULT_UNITS_PER_METER;
+  const floorPlanUrl = floorDoc?.floor_plan_image_url ?? '';
+  const floorPlan = useFloorPlanSource(floorPlanUrl, getFloorPlan);
 
   // Load the floor (on floor switch and after a save refreshes the data).
   useEffect(() => {
@@ -652,6 +663,10 @@ export default function Editor() {
           setSelection({ kind: 'node', id: nodeId });
         }
         break;
+      case 'measure':
+        // Raw (unsnapped) points: calibration should follow the plan exactly.
+        setMeasurePoints((points) => (points.length === 1 ? [points[0], { x, y }] : [{ x, y }]));
+        break;
       case 'move':
         if (nodeId) setSelection({ kind: 'node', id: nodeId });
         else if (selection?.kind === 'node') updateNode(selection.id, { x: snapValue(x, snap), y: snapValue(y, snap) });
@@ -666,6 +681,7 @@ export default function Editor() {
   const selectTool = (id) => {
     setTool(id);
     setConnectSourceId(null);
+    setMeasurePoints([]);
   };
 
   /**
@@ -679,6 +695,7 @@ export default function Editor() {
     setSelection(null);
     setConnectSourceId(null);
     setPendingLinks([]);
+    setMeasurePoints([]);
   }, []);
 
   const changeFloor = (next) => {
@@ -756,7 +773,8 @@ export default function Editor() {
 
   const floorOperationBusy = addFloorState.status === 'adding'
     || deleteFloorState.status === 'deleting'
-    || saveState.status === 'saving';
+    || saveState.status === 'saving'
+    || dataOperationBusy;
   let deleteFloorBlockedReason = '';
   if (floors.length <= 1) deleteFloorBlockedReason = 'A building must keep at least one floor.';
   else if (!floorExists(floorNumber)) deleteFloorBlockedReason = 'This floor has not been saved yet.';
@@ -814,6 +832,7 @@ export default function Editor() {
       } else if (event.key === 'Escape') {
         setConnectSourceId(null);
         setSelection(null);
+        setMeasurePoints([]);
       }
     };
     window.addEventListener('keydown', handler);
@@ -829,6 +848,9 @@ export default function Editor() {
       ? `Click another node to connect it to ${nameOf(connectSourceId)}. Click empty space or press Esc to stop.`
       : 'Click the first node of the connection.',
     move: selectedNode ? `Click where ${selectedNode.name ?? selectedNode.id} should go.` : 'Click a node to pick it up.',
+    measure: measurePoints.length === 1
+      ? 'Click the second point of the line.'
+      : 'Click two points to measure the distance between them. Use it to calibrate the scale.',
   }[tool];
 
   const filteredNodes = topology.nodes
@@ -1009,13 +1031,23 @@ export default function Editor() {
       {/* Fixed-height workspace: the canvas never resizes when the side panel grows. */}
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start">
         <div className="flex h-[60vh] min-h-[24rem] flex-col gap-2 xl:h-[calc(100dvh-18rem)]">
-          <div className="min-h-0 flex-1">
+          <div className="relative min-h-0 flex-1">
+            {dataOperationBusy && (
+              <div className="absolute inset-0 z-20 flex items-center justify-center rounded-xl bg-white/60">
+                <p className="flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-sm font-medium text-slate-800 shadow">
+                  <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />
+                  Updating the building…
+                </p>
+              </div>
+            )}
             <EditorCanvas
               nodes={topology.nodes}
               edges={topology.edges}
               width={canvasSize.width}
               height={canvasSize.height}
-              floorPlanImageUrl={floorDoc?.floor_plan_image_url ?? ''}
+              floorPlanImageUrl={showPlan ? floorPlan.src : ''}
+              planOpacity={planOpacity}
+              measurement={tool === 'measure' ? measurePoints : null}
               selection={selection}
               connectSourceId={connectSourceId}
               cursor={TOOLS.find((t) => t.id === tool)?.cursor}
@@ -1041,6 +1073,34 @@ export default function Editor() {
           {saveState.status === 'error' && validationErrors.length === 0 && (
             <ErrorNotice message={saveState.message} />
           )}
+
+          {tool === 'measure' && (
+            <ScaleCalibrationPanel
+              points={measurePoints}
+              unitsPerMeter={unitsPerMeter}
+              dirty={dirty}
+              floorNumber={floorNumber}
+              onClear={() => setMeasurePoints([])}
+              onBusyChange={setDataOperationBusy}
+            />
+          )}
+
+          <FloorPlanPanel
+            floorNumber={floorNumber}
+            floorSaved={floorExists(floorNumber)}
+            floorPlanUrl={floorPlanUrl}
+            planStatus={floorPlan.status}
+            dirty={dirty}
+            disabled={floorOperationBusy && !dataOperationBusy}
+            showPlan={showPlan}
+            onShowPlanChange={setShowPlan}
+            opacity={planOpacity}
+            onOpacityChange={setPlanOpacity}
+            unitsPerMeter={unitsPerMeter}
+            isScaleSet={Number.isFinite(building?.units_per_meter)}
+            onCalibrate={() => selectTool('measure')}
+            onBusyChange={setDataOperationBusy}
+          />
 
           <Card title={selectedNode ? 'Node properties' : selectedEdge ? 'Connection properties' : 'Properties'}>
             {selectedNode && (

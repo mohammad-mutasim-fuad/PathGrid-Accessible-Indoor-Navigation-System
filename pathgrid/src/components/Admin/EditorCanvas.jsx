@@ -44,6 +44,35 @@ export const hitTest = (point, nodes, edges, scale) => {
   return { nodeId: null, edge: edge ?? null };
 };
 
+const MEASURE_COLOR = '#db2777';
+
+/**
+ * Dashed line with end markers for the measure/calibrate tool. Sized
+ * relative to the map so it stays visible on large (zoomed-out) plans.
+ */
+const drawMeasurement = (ctx, points, mapSize) => {
+  if (!points || points.length === 0) return;
+  const unit = Math.max(1, mapSize / 1000);
+  ctx.save();
+  ctx.strokeStyle = MEASURE_COLOR;
+  ctx.fillStyle = MEASURE_COLOR;
+  ctx.lineWidth = 3 * unit;
+  if (points.length === 2) {
+    ctx.setLineDash([10 * unit, 6 * unit]);
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    ctx.lineTo(points[1].x, points[1].y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  points.forEach((point) => {
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, 6 * unit, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  ctx.restore();
+};
+
 const drawSelectionOverlay = (ctx, { nodes, selection, connectSourceId }) => {
   const nodeById = new Map(nodes.map((node) => [node.id, node]));
 
@@ -88,7 +117,9 @@ const drawSelectionOverlay = (ctx, { nodes, selection, connectSourceId }) => {
  * @param {object[]} props.edges
  * @param {number} props.width
  * @param {number} props.height
- * @param {string} [props.floorPlanImageUrl]
+ * @param {string} [props.floorPlanImageUrl] - resolved image source (see useFloorPlanSource)
+ * @param {number} [props.planOpacity] - 0..1, how strongly the plan shows under the graph
+ * @param {{x, y}[]} [props.measurement] - 0-2 points of the measure tool
  * @param {{kind:'node',id}|{kind:'edge',source,target}|null} props.selection
  * @param {string|null} props.connectSourceId
  * @param {string} props.cursor - CSS cursor for the active tool
@@ -96,7 +127,7 @@ const drawSelectionOverlay = (ctx, { nodes, selection, connectSourceId }) => {
  * @param {string} props.ariaLabel
  */
 export default function EditorCanvas({
-  nodes, edges, width, height, floorPlanImageUrl = '', selection, connectSourceId,
+  nodes, edges, width, height, floorPlanImageUrl = '', planOpacity = 1, measurement = null, selection, connectSourceId,
   cursor = 'default', onCanvasClick, ariaLabel,
 }) {
   const canvasRef = useRef(null);
@@ -114,10 +145,11 @@ export default function EditorCanvas({
     canvas.height = Math.round(height * scale);
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     drawFloor(ctx, {
-      width, height, nodes, edges, routeSegments: [], startNodeId: null, targetNodeId: null, image,
+      width, height, nodes, edges, routeSegments: [], startNodeId: null, targetNodeId: null, image, imageOpacity: planOpacity,
     });
     drawSelectionOverlay(ctx, { nodes, selection, connectSourceId });
-  }, [width, height, nodes, edges, image, selection, connectSourceId]);
+    drawMeasurement(ctx, measurement, Math.max(width, height));
+  }, [width, height, nodes, edges, image, planOpacity, measurement, selection, connectSourceId]);
 
   useEffect(() => {
     const fit = () => transformRef.current?.fitToView?.({ animationTime: 0 });
