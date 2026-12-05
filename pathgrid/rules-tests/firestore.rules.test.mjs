@@ -583,3 +583,63 @@ describe('Campuses (dbService.saveCampus / deleteCampus)', () => {
     await assertFails(save(db, { ...CAMPUS, extra: 1 }));
   });
 });
+
+describe('Campus site map (step 6b)', () => {
+  const CAMPUS = {
+    campus_id: 'MAIN_CAMPUS',
+    campus_name: 'Main Campus',
+    building_ids: ['ENG_MAIN'],
+    connections: [],
+    site_topology: {
+      nodes: [
+        {
+          id: 'P1', type: 'corridor', x: 10, y: 10, name: 'Path',
+        },
+        {
+          id: 'D1', type: 'entrance', x: 50, y: 10, name: 'Engineering door', building_id: 'ENG_MAIN', node_id: 'N101',
+        },
+      ],
+      edges: [{ source: 'P1', target: 'D1', weight: 4 }],
+    },
+    site_plan_image_url: 'firestore:site_plans/MAIN_CAMPUS#1',
+    site_canvas_width: 2000,
+    site_canvas_height: 1200,
+    site_units_per_meter: 5,
+  };
+  const PLAN = {
+    campus_id: 'MAIN_CAMPUS', mime_type: 'image/webp', data: 'QUJD', width: 2000, height: 1200, updated_at: '2026-12-06T10:00:00.000Z',
+  };
+  const saveCampus = (db, data = CAMPUS) => setDoc(doc(db, 'campuses/MAIN_CAMPUS'), data);
+  const savePlan = (db, plan = PLAN, id = 'MAIN_CAMPUS') => runTransaction(db, async (tx) => {
+    await tx.get(doc(db, 'campuses/MAIN_CAMPUS'));
+    tx.set(doc(db, `site_plans/${id}`), plan);
+    tx.update(doc(db, 'campuses/MAIN_CAMPUS'), {
+      site_plan_image_url: 'firestore:site_plans/MAIN_CAMPUS#2', site_canvas_width: 2000, site_canvas_height: 1200, isMapUpdated: true,
+    });
+  });
+
+  test('admins can save a campus with a site map and store its plan; anyone can read both', async () => {
+    await assertSucceeds(saveCampus(listedAdminDb()));
+    await assertSucceeds(savePlan(listedAdminDb()));
+    await assertSucceeds(getDoc(doc(publicDb(), 'site_plans/MAIN_CAMPUS')));
+    await assertSucceeds(deleteDoc(doc(claimAdminDb(), 'site_plans/MAIN_CAMPUS')));
+  });
+
+  test('non-admins cannot store site plans; plans need their campus', async () => {
+    await assertSucceeds(saveCampus(listedAdminDb()));
+    await assertFails(savePlan(userDb()));
+    await assertFails(setDoc(doc(listedAdminDb(), 'site_plans/OTHER'), { ...PLAN, campus_id: 'OTHER' }));
+    await assertFails(setDoc(doc(listedAdminDb(), 'site_plans/MAIN_CAMPUS'), { ...PLAN, campus_id: 'OTHER' }));
+  });
+
+  test('malformed site fields and plans are rejected', async () => {
+    const db = listedAdminDb();
+    await assertFails(saveCampus(db, { ...CAMPUS, site_topology: { nodes: 'x', edges: [] } }));
+    await assertFails(saveCampus(db, { ...CAMPUS, site_units_per_meter: 0 }));
+    await assertFails(saveCampus(db, { ...CAMPUS, site_canvas_width: -1 }));
+    await assertSucceeds(saveCampus(db));
+    await assertFails(setDoc(doc(db, 'site_plans/MAIN_CAMPUS'), { ...PLAN, mime_type: 'image/svg+xml' }));
+    await assertFails(setDoc(doc(db, 'site_plans/MAIN_CAMPUS'), { ...PLAN, data: 'A'.repeat(950001) }));
+    await assertFails(setDoc(doc(db, 'site_plans/MAIN_CAMPUS'), { ...PLAN, extra: 1 }));
+  });
+});

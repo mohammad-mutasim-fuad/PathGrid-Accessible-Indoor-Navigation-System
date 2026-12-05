@@ -181,6 +181,7 @@ To optimize Firebase free-tier read quotas, graph topologies are **packed into s
 ### 5.8 Campus (multi-building) Routing
 
 * Admins create a **campus**, choose its buildings and list **connections** (walking distance, step-free, description, closed).
+* Optional **site map** (`/admin/campus/site`): upload a site plan (`site_plans/{campus_id}`), set its scale, scan or draw outdoor paths, and place **building doors** linked to each building's entrance (stored on the campus as `site_topology`, `site_plan_image_url`, `site_canvas_width/height`, `site_units_per_meter`). Routes then follow the outdoor paths and visitors see them in an **Outdoors** view ("Leave Engineering Complex at Main Entrance … Enter Library at East Door").
 * Visitors get one route planner for all campus buildings. The routing graph namespaces node ids as `<building_id>::<node_id>`; the A* heuristic is zero across buildings (unrelated coordinates) so routes stay shortest. Directions include "Leave Engineering Complex at Main Entrance and walk 120 m to Library, East Door".
 
 ### 5.9 Visitor Search & Shortcuts

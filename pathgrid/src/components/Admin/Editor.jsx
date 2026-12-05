@@ -39,7 +39,7 @@ import {
   validateFloorForBuilding,
 } from '../../services/topologyEditor';
 import { findLinkedNodes } from '../../services/graphBuilder';
-import { getCanvasSize } from '../../services/routeUtils';
+import { EDITOR_MIN_CANVAS, getCanvasSize } from '../../services/routeUtils';
 import { describeFirestoreError } from '../../services/adminService';
 import {
   categoryGroupsForType, formatKeywords, getCategory, isPlace, parseKeywords,
@@ -574,7 +574,7 @@ export default function Editor() {
     [otherFloorNodes, topology.nodes],
   );
   const canvasSize = useMemo(
-    () => getCanvasSize(building, [...otherFloorNodes, ...topology.nodes]),
+    () => getCanvasSize(building, [...otherFloorNodes, ...topology.nodes], EDITOR_MIN_CANVAS),
     [building, otherFloorNodes, topology.nodes],
   );
 

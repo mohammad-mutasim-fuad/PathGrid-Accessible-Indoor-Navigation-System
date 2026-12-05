@@ -40,6 +40,6 @@ test('only the viewed floor\u2019s plan is fetched, when that floor is shown', a
   expect(getFloorPlan).not.toHaveBeenCalled();
 
   userEvent.click(screen.getByRole('button', { name: 'Floor 2' }));
-  await waitFor(() => expect(getFloorPlan).toHaveBeenCalledWith('ENG_MAIN_FL02'));
+  await waitFor(() => expect(getFloorPlan).toHaveBeenCalledWith('ENG_MAIN_FL02', 'floor_plans'));
   expect(getFloorPlan).toHaveBeenCalledTimes(1);
 });

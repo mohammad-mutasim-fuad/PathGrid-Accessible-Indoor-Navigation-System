@@ -17,7 +17,9 @@
 import { getCanvasSize } from './routeUtils';
 
 export const FLOOR_PLANS_COLLECTION = 'floor_plans';
-const POINTER_PREFIX = `firestore:${FLOOR_PLANS_COLLECTION}/`;
+/** Campus site plans (step 6b), one per campus: site_plans/{campus_id}. */
+export const SITE_PLANS_COLLECTION = 'site_plans';
+const PLAN_COLLECTIONS = [FLOOR_PLANS_COLLECTION, SITE_PLANS_COLLECTION];
 
 export const ACCEPTED_PLAN_TYPES = Object.freeze(['image/png', 'image/jpeg', 'image/webp']);
 export const ACCEPTED_PLAN_EXTENSIONS = '.png,.jpg,.jpeg,.webp';
@@ -36,17 +38,18 @@ export const STORED_PLAN_TYPES = Object.freeze(['image/webp', 'image/jpeg', 'ima
 /* Pointers                                                                   */
 /* ------------------------------------------------------------------------- */
 
-/** "firestore:floor_plans/<docId>#<version>" */
-export const floorPlanPointer = (docId, version) => {
+/** "firestore:floor_plans/<docId>#<version>" (or site_plans for campus site plans). */
+export const floorPlanPointer = (docId, version, collection = FLOOR_PLANS_COLLECTION) => {
   if (!docId || typeof docId !== 'string') throw new TypeError('docId must be a non-empty string.');
-  return `${POINTER_PREFIX}${docId}#${version}`;
+  if (!PLAN_COLLECTIONS.includes(collection)) throw new TypeError(`Unknown plan collection "${collection}".`);
+  return `firestore:${collection}/${docId}#${version}`;
 };
 
-/** Parses a pointer written by floorPlanPointer; null for anything else. */
+/** Parses a pointer written by floorPlanPointer: { collection, docId, version }, or null. */
 export const parseFloorPlanPointer = (url) => {
-  if (typeof url !== 'string' || !url.startsWith(POINTER_PREFIX)) return null;
-  const [docId, version = ''] = url.slice(POINTER_PREFIX.length).split('#');
-  return docId ? { docId, version } : null;
+  const match = typeof url === 'string' ? /^firestore:([a-z_]+)\/([^#]+)(?:#(.*))?$/.exec(url) : null;
+  if (!match || !PLAN_COLLECTIONS.includes(match[1])) return null;
+  return { collection: match[1], docId: match[2], version: match[3] ?? '' };
 };
 
 export const isFloorPlanPointer = (url) => parseFloorPlanPointer(url) !== null;

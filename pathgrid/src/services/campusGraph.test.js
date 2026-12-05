@@ -2,7 +2,10 @@ import {
   buildCampusGraph, campusNodeId, createCampusSite, isRoutableCampus, parseCampusNodeId,
 } from './campusGraph';
 import { findShortestPath } from './aStarEngine';
-import { CAMPUS, ENGINEERING, LIBRARY } from '../test-utils/campusFixtures';
+import { getSelectableLocations } from './routeUtils';
+import {
+  CAMPUS, ENGINEERING, LIBRARY, SITE_CAMPUS,
+} from '../test-utils/campusFixtures';
 
 const buildings = [ENGINEERING, LIBRARY];
 
@@ -116,5 +119,56 @@ describe('routing across the campus', () => {
     const result = findShortestPath(g, 'ENG_MAIN::N100', 'ENG_MAIN::N199');
     expect(result.directions[0]).toMatchObject({ maneuver: 'outdoor' });
     expect(result.directions[0].instruction).toMatch(/^Go outside at Main Entrance \(West\) and walk 3 m to Side Entrance/);
+  });
+});
+
+describe('outdoor site map (step 6b)', () => {
+  const graph = buildCampusGraph({ campus: SITE_CAMPUS, buildings });
+
+  test('site nodes join the graph as a hidden "Outdoors" level with door links', () => {
+    const door = graph.nodes.find((n) => n.id === '__site__::D_LIB');
+    expect(door).toMatchObject({ building_id: '__site__', building_name: 'Outdoors', floor: 0, hidden: true });
+    expect(graph.edges).toContainEqual({
+      source: 'LIB::LIB_E1', target: '__site__::D_LIB', weight: 0, type: 'door', is_accessible: true,
+    });
+    expect(isRoutableCampus({ building_ids: ['A'], connections: [], site_topology: { nodes: [{}] } })).toBe(true);
+  });
+
+  test('routes leave the building, follow the path and enter the other building', () => {
+    const result = findShortestPath(graph, 'ENG_MAIN::N100', 'LIB::LIB_R1');
+    expect(result.found).toBe(true);
+    expect(result.totalDistance).toBe(70 + 28);
+    const text = result.directions.map((s) => s.instruction);
+    expect(text).toContain('Leave Engineering Complex at Main Entrance (West)');
+    expect(text).toContain('Enter Library at Library Entrance');
+    // The path point has a generic name, so directions aim at the next real place.
+    expect(text.some((t) => /toward Library door/.test(t))).toBe(true);
+    expect(text.some((t) => /Path point/.test(t))).toBe(false);
+    expect(result.directions.map((s) => s.maneuver)).toEqual(expect.arrayContaining(['exit-building', 'enter-building']));
+  });
+
+  test('doors pointing at missing entrances are skipped and reported', () => {
+    const campus = {
+      ...SITE_CAMPUS,
+      site_topology: {
+        ...SITE_CAMPUS.site_topology,
+        nodes: SITE_CAMPUS.site_topology.nodes.map((n) => (n.id === 'D_LIB' ? { ...n, node_id: 'GONE' } : n)),
+      },
+    };
+    const g = buildCampusGraph({ campus, buildings });
+    expect(g.skippedConnections).toEqual([{ id: 'D_LIB', reason: 'missing entrance' }]);
+    expect(findShortestPath(g, 'ENG_MAIN::N100', 'LIB::LIB_R1').found).toBe(false);
+  });
+
+  test('createCampusSite adds the site map as a one-floor "Outdoors" view', () => {
+    const site = createCampusSite({ campus: SITE_CAMPUS, buildings });
+    const outdoors = site.buildings.get('__site__');
+    expect(outdoors.building).toMatchObject({ building_name: 'Outdoors', canvas_width: 1000, canvas_height: 800 });
+    expect(outdoors.floors).toHaveLength(1);
+    expect(outdoors.floors[0].graph_topology).toBe(SITE_CAMPUS.site_topology);
+  });
+
+  test('site nodes are never offered as visitor places', () => {
+    expect(getSelectableLocations(graph).some((l) => l.id.startsWith('__site__::'))).toBe(false);
   });
 });

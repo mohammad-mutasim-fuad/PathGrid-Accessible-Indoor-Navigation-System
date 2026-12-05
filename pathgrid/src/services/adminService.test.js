@@ -448,3 +448,46 @@ describe('campuses', () => {
     await expect(repo.listCampuses()).resolves.toEqual([]);
   });
 });
+
+describe('demo site map', () => {
+  const seed = {
+    buildings: [{ building_id: 'ENG', building_name: 'Engineering' }],
+    floors: [],
+    campuses: [{
+      campus_id: 'MAIN', campus_name: 'Main', building_ids: ['ENG'], connections: [],
+    }],
+  };
+  const plan = {
+    mime_type: 'image/webp', data: 'QUJD', width: 1600, height: 900,
+  };
+
+  test('site plans are stored, read back by collection, replaced and removed', async () => {
+    const repo = createDemoAdminRepository(seed);
+    const first = await repo.saveSitePlan('MAIN', plan);
+    expect(first.pointer).toMatch(/^firestore:site_plans\/MAIN#\d+$/);
+    await expect(repo.getFloorPlan('MAIN', 'site_plans')).resolves.toMatchObject(plan);
+    await expect(repo.getFloorPlan('MAIN', 'floor_plans')).resolves.toBeNull();
+    const second = await repo.saveSitePlan('MAIN', { ...plan, data: 'WFla' });
+    expect(second.pointer).not.toBe(first.pointer);
+    const [campus] = await repo.listCampuses();
+    expect(campus).toMatchObject({ site_plan_image_url: second.pointer, site_canvas_width: 1600 });
+    await repo.removeSitePlan('MAIN');
+    await expect(repo.getFloorPlan('MAIN', 'site_plans')).resolves.toBeNull();
+    await expect(repo.saveSitePlan('NOPE', plan)).rejects.toThrow(/Save the campus first/);
+  });
+
+  test('site topology is saved with the campus and the site scale re-weights it', async () => {
+    const repo = createDemoAdminRepository(seed);
+    await repo.saveCampus({
+      ...seed.campuses[0],
+      site_topology: {
+        nodes: [{ id: 'A', type: 'corridor', x: 0, y: 0 }, { id: 'B', type: 'corridor', x: 0, y: 100 }],
+        edges: [{ source: 'A', target: 'B', weight: 10 }],
+      },
+    });
+    await expect(repo.saveSiteScale('MAIN', 20)).resolves.toMatchObject({ rescaled: 1 });
+    const [campus] = await repo.listCampuses();
+    expect(campus.site_topology.edges[0].weight).toBe(5);
+    expect(campus.site_units_per_meter).toBe(20);
+  });
+});

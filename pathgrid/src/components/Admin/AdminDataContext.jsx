@@ -132,7 +132,7 @@ export function AdminDataProvider({ children }) {
   }, [repository, buildingId, refresh]);
 
   /** Reads a stored floor plan by document id (from the current data source). */
-  const getFloorPlan = useCallback((docId) => repository.getFloorPlan(docId), [repository]);
+  const getFloorPlan = useCallback((docId, collection) => repository.getFloorPlan(docId, collection), [repository]);
 
   /** Stores a prepared floor plan for `floorNumber`, then reloads the building. */
   const uploadFloorPlan = useCallback(async (floorNumber, plan) => {
@@ -163,6 +163,9 @@ export function AdminDataProvider({ children }) {
   const listCampuses = useCallback(() => repository.listCampuses(), [repository]);
   const saveCampus = useCallback((campus) => repository.saveCampus(campus), [repository]);
   const deleteCampus = useCallback((campusId) => repository.deleteCampus(campusId), [repository]);
+  const saveSitePlan = useCallback((campusId, plan) => repository.saveSitePlan(campusId, plan), [repository]);
+  const removeSitePlan = useCallback((campusId) => repository.removeSitePlan(campusId), [repository]);
+  const saveSiteScale = useCallback((campusId, upm) => repository.saveSiteScale(campusId, upm), [repository]);
   /** Loads any building's { building, floors } (e.g. the other buildings of a campus). */
   const loadBuilding = useCallback((id) => repository.loadBuilding(id), [repository]);
 
@@ -215,11 +218,14 @@ export function AdminDataProvider({ children }) {
     saveCampus,
     deleteCampus,
     loadBuilding,
+    saveSitePlan,
+    removeSitePlan,
+    saveSiteScale,
   }), [
     repository.mode, buildings, buildingId, data, status, error, refresh, retry,
     setElevatorOutOfService, setEdgeOutOfService, saveFloorTopology, seedSampleData, addFloor, deleteFloor,
     getFloorPlan, uploadFloorPlan, removeFloorPlan, setBuildingScale, saveTransitionWeights,
-    listCampuses, saveCampus, deleteCampus, loadBuilding,
+    listCampuses, saveCampus, deleteCampus, loadBuilding, saveSitePlan, removeSitePlan, saveSiteScale,
   ]);
 
   return <AdminDataContext.Provider value={value}>{children}</AdminDataContext.Provider>;

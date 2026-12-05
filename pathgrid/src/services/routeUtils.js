@@ -214,18 +214,22 @@ export const getFloorGraph = (graph, floor, buildingId) => {
  * Logical canvas size. Prefers building metadata (canvas_width/height) and
  * otherwise fits all node coordinates with padding.
  */
-export const getCanvasSize = (building, nodes) => {
+export const getCanvasSize = (building, nodes, { minWidth = 0, minHeight = 0 } = {}) => {
   if (Number.isFinite(building?.canvas_width) && Number.isFinite(building?.canvas_height)) {
     return { width: building.canvas_width, height: building.canvas_height };
   }
   const xs = (nodes ?? []).map((node) => node.x);
   const ys = (nodes ?? []).map((node) => node.y);
-  if (xs.length === 0) return { width: 1000, height: 600 };
+  if (xs.length === 0) return { width: Math.max(1000, minWidth), height: Math.max(600, minHeight) };
+  // Editors pass a minimum so the drawing area does not shrink around the first points.
   return {
-    width: Math.ceil(Math.max(...xs) + DEFAULT_CANVAS_PADDING),
-    height: Math.ceil(Math.max(...ys) + DEFAULT_CANVAS_PADDING),
+    width: Math.max(minWidth, Math.ceil(Math.max(...xs) + DEFAULT_CANVAS_PADDING)),
+    height: Math.max(minHeight, Math.ceil(Math.max(...ys) + DEFAULT_CANVAS_PADDING)),
   };
 };
+
+/** Minimum drawing area of the admin editors when no canvas size is stored. */
+export const EDITOR_MIN_CANVAS = Object.freeze({ minWidth: 1000, minHeight: 600 });
 
 /** "42 m" style label; weights are metres in PathGrid data. */
 export const formatDistance = (distance) => {

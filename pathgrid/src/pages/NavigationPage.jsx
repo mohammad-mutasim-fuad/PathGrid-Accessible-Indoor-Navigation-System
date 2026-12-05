@@ -11,6 +11,7 @@ import {
   getFloorPlan, listBuildings, loadBuildingGraph, loadCampusForBuilding, subscribeToMapUpdates,
 } from '../services/dbService';
 import { campusNodeId, createCampusSite } from '../services/campusGraph';
+import { SITE_ID } from '../services/campusService';
 import useFloorPlanSource from '../hooks/useFloorPlanSource';
 import {
   buildMapUrl,
@@ -227,9 +228,12 @@ export default function NavigationPage() {
     [routeLevels],
   );
   const nextLevel = route ? getNextRouteLevel(route.path, campusMode ? activeBuildingId : null, activeFloor) : null;
-  const nextLevelLabel = nextLevel && (nextLevel.buildingId && nextLevel.buildingId !== activeBuildingId
-    ? `Continue in ${nextLevel.buildingName ?? nextLevel.buildingId}, Floor ${nextLevel.floor}`
-    : `Switch to Floor ${nextLevel.floor}`);
+  let nextLevelLabel = null;
+  if (nextLevel?.buildingId === SITE_ID) nextLevelLabel = 'Continue outside';
+  else if (nextLevel?.buildingId && nextLevel.buildingId !== activeBuildingId) {
+    nextLevelLabel = `Continue in ${nextLevel.buildingName ?? nextLevel.buildingId}, Floor ${nextLevel.floor}`;
+  } else if (nextLevel) nextLevelLabel = `Switch to Floor ${nextLevel.floor}`;
+  const viewingSite = campusMode && activeBuildingId === SITE_ID;
   const routeError = routeResult && !routeResult.found
     ? describeRouteFailure(routeResult, {
       isWheelchairMode: routeRequest.wheelchair,
@@ -416,9 +420,9 @@ export default function NavigationPage() {
               onWheelchairModeChange={handleWheelchairModeChange}
               onFindRoute={handleFindRoute}
               route={route}
-              routeFloorCount={routeLevels.length > 0
-                ? new Set(routeLevels.map((level) => `${level.buildingId}#${level.floor}`)).size
-                : 0}
+              routeFloorCount={new Set(routeLevels
+                .filter((level) => level.buildingId !== SITE_ID)
+                .map((level) => `${level.buildingId}#${level.floor}`)).size}
               routeError={routeError}
               onStepSelect={handleStepSelect}
             />
@@ -455,7 +459,7 @@ export default function NavigationPage() {
               )}
 
               <FloorPicker
-                floors={floorNumbers}
+                floors={viewingSite ? [] : floorNumbers}
                 activeFloor={activeFloor}
                 onFloorChange={setActiveFloor}
                 routeFloors={routeFloors}

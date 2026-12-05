@@ -9,6 +9,10 @@
  * longer exist are left out (and reported).
  */
 import { buildBuildingGraph } from './graphBuilder';
+import { isBuildingDoor, SITE_ID } from './campusService';
+
+/** Name of the outdoor site map in building pickers and directions. */
+export const SITE_NAME = 'Outdoors';
 
 const SEPARATOR = '::';
 
@@ -21,9 +25,10 @@ export const parseCampusNodeId = (id) => {
   return index > 0 ? { buildingId: id.slice(0, index), nodeId: id.slice(index + SEPARATOR.length) } : null;
 };
 
-/** True when a campus has something to route across (several buildings or any connection). */
+/** True when a campus has something to route across (several buildings, a connection or a site map). */
 export const isRoutableCampus = (campus) => Boolean(campus)
-  && ((campus.building_ids?.length ?? 0) > 1 || (campus.connections?.length ?? 0) > 0);
+  && ((campus.building_ids?.length ?? 0) > 1 || (campus.connections?.length ?? 0) > 0
+    || (campus.site_topology?.nodes?.length ?? 0) > 0);
 
 /**
  * @param {object} params
@@ -56,6 +61,43 @@ export const buildCampusGraph = ({ campus, buildings }) => {
     });
   });
 
+  // Outdoor site map (step 6b): its own "building" with floor 0. Building
+  // doors are joined to that building's entrance by a zero-length door edge.
+  const site = campus?.site_topology;
+  if ((site?.nodes?.length ?? 0) > 0) {
+    site.nodes.forEach((node) => {
+      const id = campusNodeId(SITE_ID, node.id);
+      ids.add(id);
+      nodes.push({
+        ...node,
+        id,
+        local_id: node.id,
+        building_id: SITE_ID,
+        building_name: SITE_NAME,
+        floor: 0,
+        // Routable, but visitors pick the real entrance inside the building.
+        hidden: true,
+      });
+    });
+    (site.edges ?? []).forEach((edge) => {
+      edges.push({ ...edge, source: campusNodeId(SITE_ID, edge.source), target: campusNodeId(SITE_ID, edge.target) });
+    });
+    site.nodes.filter(isBuildingDoor).forEach((door) => {
+      const inside = campusNodeId(door.building_id, door.node_id);
+      if (!ids.has(inside)) {
+        skippedConnections.push({ id: door.id, reason: 'missing entrance' });
+        return;
+      }
+      edges.push({
+        source: inside,
+        target: campusNodeId(SITE_ID, door.id),
+        weight: 0,
+        type: 'door',
+        is_accessible: door.is_accessible !== false,
+      });
+    });
+  }
+
   (campus?.connections ?? []).forEach((connection) => {
     const source = campusNodeId(connection.from?.building_id, connection.from?.node_id);
     const target = campusNodeId(connection.to?.building_id, connection.to?.node_id);
@@ -87,8 +129,23 @@ export const buildCampusGraph = ({ campus, buildings }) => {
  *
  * @param {{ campus: object, buildings: { building, floors }[] }} loaded - from dbService.loadCampusForBuilding
  */
-export const createCampusSite = ({ campus, buildings }) => ({
-  campus,
-  buildings: new Map((buildings ?? []).map((entry) => [entry.building.building_id, entry])),
-  graph: buildCampusGraph({ campus, buildings }),
-});
+export const createCampusSite = ({ campus, buildings }) => {
+  const entries = new Map((buildings ?? []).map((entry) => [entry.building.building_id, entry]));
+  // The site map is shown like a one-floor building called "Outdoors".
+  if ((campus?.site_topology?.nodes?.length ?? 0) > 0) {
+    entries.set(SITE_ID, {
+      building: {
+        building_id: SITE_ID,
+        building_name: SITE_NAME,
+        default_floor: 0,
+        ...(campus.site_canvas_width ? { canvas_width: campus.site_canvas_width, canvas_height: campus.site_canvas_height } : {}),
+      },
+      floors: [{
+        floor_number: 0,
+        floor_plan_image_url: campus.site_plan_image_url ?? '',
+        graph_topology: campus.site_topology,
+      }],
+    });
+  }
+  return { campus, buildings: entries, graph: buildCampusGraph({ campus, buildings }) };
+};

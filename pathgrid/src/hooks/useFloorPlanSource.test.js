@@ -25,7 +25,7 @@ test('a Firestore pointer is loaded once and cached as a data URL', async () => 
   const { result, unmount } = renderHook(() => useFloorPlanSource(POINTER, loadPlan));
   expect(result.current.status).toBe('loading');
   await waitFor(() => expect(result.current).toEqual({ src: 'data:image/webp;base64,QUJD', status: 'ready' }));
-  expect(loadPlan).toHaveBeenCalledWith('ENG_MAIN_FL01');
+  expect(loadPlan).toHaveBeenCalledWith('ENG_MAIN_FL01', 'floor_plans');
   unmount();
 
   const { result: cached } = renderHook(() => useFloorPlanSource(POINTER, loadPlan));

@@ -8,6 +8,7 @@ import Editor from './Editor';
 import Settings from './Settings';
 import QrCodes from './QrCodes';
 import Campus from './Campus';
+import SiteEditor from './SiteEditor';
 
 /**
  * All /admin/* routes. Loaded lazily from App.jsx so the admin portal (and
@@ -30,6 +31,7 @@ export default function AdminRoutes() {
           <Route path="dashboard" element={<Dashboard />} />
           <Route path="editor" element={<Editor />} />
           <Route path="campus" element={<Campus />} />
+          <Route path="campus/site" element={<SiteEditor />} />
           <Route path="qr-codes" element={<QrCodes />} />
           <Route path="settings" element={<Settings />} />
         </Route>

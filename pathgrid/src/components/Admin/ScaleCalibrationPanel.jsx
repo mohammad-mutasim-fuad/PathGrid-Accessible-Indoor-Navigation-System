@@ -19,8 +19,12 @@ const round = (value, digits = 1) => {
  */
 export default function ScaleCalibrationPanel({
   points, unitsPerMeter, dirty, floorNumber, onClear, onBusyChange,
+  // Site map editor (step 6b): where the scale is saved and what it covers.
+  onSetScale, subject, scope = 'every floor',
 }) {
   const { setBuildingScale, mode } = useAdminData();
+  const applyScale = onSetScale ?? setBuildingScale;
+  const what = subject ?? `Floor ${floorNumber}`;
   const metersId = useId();
   const [meters, setMeters] = useState('');
   const [state, setState] = useState({ status: 'idle', message: '' });
@@ -40,7 +44,7 @@ export default function ScaleCalibrationPanel({
   }
 
   const blockedReason = dirty
-    ? `Save or discard your changes on Floor ${floorNumber} first: the scale updates distances on every floor.`
+    ? `Save or discard your changes on ${what} first: the scale updates distances on ${scope}.`
     : '';
 
   const apply = async () => {
@@ -48,13 +52,13 @@ export default function ScaleCalibrationPanel({
     setState({ status: 'saving', message: '' });
     onBusyChange?.(true);
     try {
-      const result = await setBuildingScale(preview);
+      const result = await applyScale(preview);
       const keptNote = result.kept > 0
         ? ` Kept ${result.kept} distance${result.kept === 1 ? '' : 's'} you entered by hand.`
         : '';
       setState({
         status: 'done',
-        message: `Scale set to ${result.unitsPerMeter} map units per metre. Updated ${result.rescaled} distance${result.rescaled === 1 ? '' : 's'} on all floors.${keptNote}${mode === 'demo' ? ' (Demo session only.)' : ''}`,
+        message: `Scale set to ${result.unitsPerMeter} map units per metre. Updated ${result.rescaled} distance${result.rescaled === 1 ? '' : 's'} on ${scope === 'every floor' ? 'all floors' : scope}.${keptNote}${mode === 'demo' ? ' (Demo session only.)' : ''}`,
       });
       setMeters('');
     } catch (error) {

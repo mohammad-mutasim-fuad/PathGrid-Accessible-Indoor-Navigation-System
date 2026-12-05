@@ -66,11 +66,15 @@ export default function ScanPanel({
   onPreview,
   onAccept,
   disabled = false,
+  // Which things the scan may find (the site map editor only uses walkways).
+  kinds = ['walkways', 'rooms', 'entrances'],
 }) {
   const ids = {
     door: useId(), aspect: useId(), threshold: useId(), auto: useId(), replace: useId(), find: useId(),
   };
-  const [include, setInclude] = useState({ walkways: true, rooms: true, entrances: true });
+  const [include, setInclude] = useState({
+    walkways: kinds.includes('walkways'), rooms: kinds.includes('rooms'), entrances: kinds.includes('entrances'),
+  });
   const [doorMeters, setDoorMeters] = useState(DEFAULT_DOOR_METERS);
   const [doorPercent, setDoorPercent] = useState(DEFAULT_DOOR_PERCENT);
   const [corridorAspect, setCorridorAspect] = useState(DEFAULT_CORRIDOR_ASPECT);
@@ -249,7 +253,9 @@ export default function ScanPanel({
         <fieldset>
           <legend className="mb-1 font-medium text-slate-700">Find</legend>
           <div className="flex flex-wrap gap-x-4 gap-y-1">
-            {[['walkways', 'Walkways'], ['rooms', 'Rooms & doors'], ['entrances', 'Entrances']].map(([key, label]) => (
+            {[['walkways', 'Walkways'], ['rooms', 'Rooms & doors'], ['entrances', 'Entrances']]
+              .filter(([key]) => kinds.includes(key))
+              .map(([key, label]) => (
               <label key={key} htmlFor={`${ids.find}-${key}`} className="flex items-center gap-2 text-slate-700">
                 <input
                   id={`${ids.find}-${key}`}

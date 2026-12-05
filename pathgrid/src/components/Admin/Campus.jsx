@@ -1,8 +1,9 @@
 import {
   useCallback, useEffect, useId, useMemo, useState,
 } from 'react';
+import { Link } from 'react-router-dom';
 import {
-  Building2, LoaderCircle, Plus, Route, Save, Trash, TriangleAlert, Waypoints,
+  Building2, LoaderCircle, Map as MapIcon, Plus, Route, Save, Trash, TriangleAlert, Waypoints,
 } from 'lucide-react';
 import { useAdminData } from './AdminDataContext';
 import {
@@ -457,6 +458,22 @@ export default function Campus() {
                   );
                 })}
               </ul>
+            </Card>
+
+            <Card title="Site map" icon={MapIcon}>
+              <p className="text-sm text-slate-700">
+                {draft.site_topology?.nodes?.length
+                  ? `Outdoor paths: ${draft.site_topology.nodes.length} points. Routes between buildings follow them and are drawn on the site plan.`
+                  : 'Draw the outdoor paths between buildings on a site plan, so routes show the walk outside on a map. Connections below work too.'}
+              </p>
+              {saved ? (
+                <Link to={`/admin/campus/site?campus=${encodeURIComponent(saved.campus_id)}`} className={`${BUTTON.secondary} mt-4`}>
+                  <MapIcon aria-hidden="true" className="h-4 w-4" />
+                  Open site map editor
+                </Link>
+              ) : (
+                <p className="mt-2 text-xs text-slate-500">Save the campus first.</p>
+              )}
             </Card>
 
             <Card title={`Connections (${draft.connections.length})`} icon={Route}>

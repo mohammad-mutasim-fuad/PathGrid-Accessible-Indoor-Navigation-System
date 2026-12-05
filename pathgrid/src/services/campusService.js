@@ -10,8 +10,29 @@
  *                     distance_m, is_accessible, description?, out_of_service? }],
  *     isMapUpdated, last_updated_timestamp }
  *
+ * Optional outdoor site map (step 6b), on the same document:
+ *   site_topology: { nodes, edges }  path points (type 'corridor') and building
+ *       doors (type 'entrance' with building_id + node_id of that building's
+ *       entrance node); edge weights in metres
+ *   site_plan_image_url: pointer to site_plans/{campus_id} (see floorPlanService)
+ *   site_canvas_width / site_canvas_height / site_units_per_meter
+ *
  * Pure helpers: no React, no Firebase.
  */
+import { validateTopology } from './graphBuilder';
+
+/** Pseudo building id of the outdoor site map in campus routing graphs. */
+export const SITE_ID = '__site__';
+export const SITE_FIELDS = Object.freeze([
+  'site_topology', 'site_plan_image_url', 'site_canvas_width', 'site_canvas_height', 'site_units_per_meter',
+]);
+/** Site node types: path points and building doors. */
+export const SITE_NODE_TYPES = Object.freeze(['corridor', 'entrance']);
+
+/** A site node that stands for a building's entrance. */
+export const isBuildingDoor = (node) => node?.type === 'entrance' && Boolean(node.building_id);
+
+export const emptySiteTopology = () => ({ nodes: [], edges: [] });
 
 export const CAMPUS_ID_PATTERN = /^[A-Z0-9][A-Z0-9_]{0,59}$/;
 export const MAX_CONNECTION_METERS = 10000;
@@ -127,8 +148,56 @@ export const validateCampus = (campus, { otherCampuses = [], nodesByBuilding = n
     pairs.add(key);
   });
 
+  if (campus?.site_topology) {
+    const site = validateSite(campus, { nodesByBuilding, buildingNames });
+    errors.push(...site.errors);
+    warnings.push(...site.warnings);
+  }
+
   return { errors, warnings };
 };
+
+/**
+ * Checks the outdoor site map: valid graph, only path points and building
+ * doors, doors pointing at member buildings (missing entrances and buildings
+ * without any door are warnings).
+ */
+export function validateSite(campus, { nodesByBuilding = null, buildingNames = new Map() } = {}) {
+  const errors = [];
+  const warnings = [];
+  const topology = campus?.site_topology;
+  if (!topology) return { errors, warnings };
+  const nameOf = (id) => buildingNames.get(id) ?? id;
+  validateTopology(topology).errors.forEach((message) => errors.push(`Site map: ${message}`));
+  if (errors.length > 0) return { errors, warnings };
+
+  const members = new Set(campus.building_ids ?? []);
+  const withDoor = new Set();
+  topology.nodes.forEach((node) => {
+    const label = node.name ?? node.id;
+    if (!SITE_NODE_TYPES.includes(node.type)) {
+      errors.push(`Site map: "${label}" must be a path point or a building door.`);
+      return;
+    }
+    if (node.type !== 'entrance') return;
+    if (!node.building_id || !node.node_id) {
+      errors.push(`Site map: the building door "${label}" needs a building and one of its entrances.`);
+    } else if (!members.has(node.building_id)) {
+      errors.push(`Site map: "${label}" leads into ${nameOf(node.building_id)}, which is not part of this campus.`);
+    } else {
+      withDoor.add(node.building_id);
+      if (nodesByBuilding?.has(node.building_id) && !nodesByBuilding.get(node.building_id).has(node.node_id)) {
+        warnings.push(`Site map: "${label}" points at "${node.node_id}", which no longer exists in ${nameOf(node.building_id)}.`);
+      }
+    }
+  });
+  if (topology.nodes.length > 0) {
+    members.forEach((id) => {
+      if (!withDoor.has(id)) warnings.push(`Site map: ${nameOf(id)} has no door on the site map yet, so outdoor routes cannot reach it.`);
+    });
+  }
+  return { errors, warnings };
+}
 
 /**
  * Places that can be connected to another building: entrances first, then

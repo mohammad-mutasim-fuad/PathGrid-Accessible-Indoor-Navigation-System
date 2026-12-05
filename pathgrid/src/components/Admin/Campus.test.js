@@ -196,3 +196,10 @@ test('deleting a campus asks first', async () => {
   confirm.mockRestore();
   await settle();
 });
+
+test('a saved campus links to its site map editor', async () => {
+  await renderCampus();
+  await createMainCampus();
+  expect(screen.getByRole('link', { name: 'Open site map editor' })).toHaveAttribute('href', '/admin/campus/site?campus=MAIN_CAMPUS');
+  await settle();
+});

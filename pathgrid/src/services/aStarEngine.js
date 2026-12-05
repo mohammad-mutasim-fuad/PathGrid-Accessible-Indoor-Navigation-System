@@ -176,6 +176,13 @@ const computeHeuristicScale = (adjacency, nodeById) => {
 
 const labelOf = (node) => node.name ?? node.id;
 
+/** Pseudo building of the campus site map (see campusService.SITE_ID). */
+const SITE_ID = '__site__';
+
+/** Automatic names of path points; directions aim at the next real place instead. */
+const GENERIC_NAME = /^(Walkway point|Path point|Doorway|Corridor point|New node)(\s+\d+)?$/i;
+const isGeneric = (node) => node.type === 'corridor' && (!node.name || GENERIC_NAME.test(node.name));
+
 /**
  * Signed turn angle in degrees between two heading vectors in canvas
  * coordinates (y grows downward). Positive = right turn, negative = left.
@@ -214,6 +221,15 @@ const buildingLabel = (node) => node.building_name ?? node.building_id;
 export const buildDirections = (path, adjacency, edgeInfo = new Map()) => {
   if (path.length === 0) return [];
 
+  /** The step target as visitors know it: the next named place on the same level. */
+  const towardLabel = (index) => {
+    for (let k = index; k < path.length; k += 1) {
+      if (!sameLevel(path[k], path[index])) break;
+      if (!isGeneric(path[k])) return labelOf(path[k]);
+    }
+    return labelOf(path[index]);
+  };
+
   const steps = [];
   for (let i = 0; i < path.length - 1; i += 1) {
     const from = path[i];
@@ -229,7 +245,13 @@ export const buildDirections = (path, adjacency, edgeInfo = new Map()) => {
     let maneuver;
     let instruction;
 
-    if (buildingChange) {
+    if (buildingChange && getBuilding(to) === SITE_ID) {
+      maneuver = 'exit-building';
+      instruction = `Leave ${buildingLabel(from)} at ${labelOf(from)}`;
+    } else if (buildingChange && getBuilding(from) === SITE_ID) {
+      maneuver = 'enter-building';
+      instruction = `Enter ${buildingLabel(to)} at ${labelOf(to)}`;
+    } else if (buildingChange) {
       maneuver = 'change-building';
       instruction = `Leave ${buildingLabel(from)} at ${labelOf(from)} and walk ${Math.round(distance)} m to ${buildingLabel(to)}, ${labelOf(to)}${via}`;
     } else if (edge?.type === 'outdoor') {
@@ -240,14 +262,14 @@ export const buildDirections = (path, adjacency, edgeInfo = new Map()) => {
       instruction = `Take ${labelOf(from)} to floor ${getFloor(to)}`;
     } else if (prev === null) {
       maneuver = 'depart';
-      instruction = `Start at ${labelOf(from)} and head toward ${labelOf(to)}`;
+      instruction = `Start at ${labelOf(from)} and head toward ${towardLabel(i + 1)}`;
     } else if (!prevOnSameFloor || euclidean(prev, from) === 0 || euclidean(from, to) === 0) {
       // Just arrived on a new floor (or degenerate geometry): no prior heading.
       maneuver = 'continue';
-      instruction = `Head toward ${labelOf(to)}`;
+      instruction = `Head toward ${towardLabel(i + 1)}`;
     } else {
       maneuver = classifyTurn(turnAngle(prev, from, to));
-      instruction = TURN_TEXT[maneuver](labelOf(to));
+      instruction = TURN_TEXT[maneuver](towardLabel(i + 1));
     }
 
     steps.push({ maneuver, instruction, fromNodeId: from.id, toNodeId: to.id, distance });

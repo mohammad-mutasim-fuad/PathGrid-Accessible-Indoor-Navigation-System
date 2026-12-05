@@ -34,8 +34,16 @@ export default function FloorPlanPanel({
   isScaleSet,
   onCalibrate,
   onBusyChange,
+  // Site map editor (step 6b): what the plan belongs to and how to store it.
+  subject,
+  onUpload,
+  onRemove,
+  title = 'Floor plan',
 }) {
   const { uploadFloorPlan, removeFloorPlan, mode } = useAdminData();
+  const what = subject ?? `Floor ${floorNumber}`;
+  const upload = onUpload ?? ((plan) => uploadFloorPlan(floorNumber, plan));
+  const remove = onRemove ?? (() => removeFloorPlan(floorNumber));
   const inputRef = useRef(null);
   const opacityId = useId();
   const [state, setState] = useState({ status: 'idle', message: '' });
@@ -45,8 +53,8 @@ export default function FloorPlanPanel({
   const busy = state.status === 'processing' || state.status === 'uploading' || state.status === 'removing';
 
   let blockedReason = '';
-  if (!floorSaved) blockedReason = `Save Floor ${floorNumber} first, then upload its plan.`;
-  else if (dirty) blockedReason = `Save or discard your changes on Floor ${floorNumber} first.`;
+  if (!floorSaved) blockedReason = `Save ${what} first, then upload its plan.`;
+  else if (dirty) blockedReason = `Save or discard your changes on ${what} first.`;
 
   const run = async (status, task) => {
     setState({ status, message: '' });
@@ -69,16 +77,16 @@ export default function FloorPlanPanel({
     }
     if (hasPlan
       // eslint-disable-next-line no-alert
-      && !window.confirm(`Replace the floor plan of Floor ${floorNumber}? Nodes keep their current positions.`)) {
+      && !window.confirm(`Replace the plan of ${what}? Nodes keep their current positions.`)) {
       return;
     }
     await run('processing', async () => {
       const plan = await prepareFloorPlan(file);
       setState({ status: 'uploading', message: '' });
-      await uploadFloorPlan(floorNumber, plan);
+      await upload(plan);
       setState({
         status: 'done',
-        message: `Floor plan saved: ${plan.width} × ${plan.height} px, ${kilobytes(plan.data)} KB`
+        message: `Plan saved: ${plan.width} × ${plan.height} px, ${kilobytes(plan.data)} KB`
           + `${mode === 'demo' ? ' (demo session only)' : ''}.`,
       });
     });
@@ -86,10 +94,10 @@ export default function FloorPlanPanel({
 
   const handleRemove = async () => {
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Remove the floor plan image from Floor ${floorNumber}? Nodes and connections are not affected.`)) return;
+    if (!window.confirm(`Remove the plan image from ${what}? Nodes and connections are not affected.`)) return;
     await run('removing', async () => {
-      await removeFloorPlan(floorNumber);
-      setState({ status: 'done', message: `Floor plan removed from Floor ${floorNumber}.` });
+      await remove();
+      setState({ status: 'done', message: `Plan removed from ${what}.` });
     });
   };
 
@@ -100,13 +108,13 @@ export default function FloorPlanPanel({
   }[state.status];
 
   return (
-    <Card title="Floor plan" icon={ImageUp}>
+    <Card title={title} icon={ImageUp}>
       <div className="space-y-4 text-sm">
         <p className="text-slate-700">
           {hasPlan && planStatus === 'loading' && 'Loading the floor plan…'}
           {hasPlan && planStatus === 'error' && 'The floor plan image could not be loaded.'}
-          {hasPlan && planStatus === 'ready' && `Floor ${floorNumber} has a floor plan${isStoredPlan ? '' : ' (external image link)'}.`}
-          {!hasPlan && `Upload a PNG, JPEG or WebP image of Floor ${floorNumber} to trace rooms and corridors on top of it.`}
+          {hasPlan && planStatus === 'ready' && `${what} has a plan${isStoredPlan ? '' : ' (external image link)'}.`}
+          {!hasPlan && `Upload a PNG, JPEG or WebP image of ${what} to trace on top of it.`}
         </p>
 
         <input
@@ -115,7 +123,7 @@ export default function FloorPlanPanel({
           accept={ACCEPTED_PLAN_EXTENSIONS}
           className="sr-only"
           tabIndex={-1}
-          aria-label={`Floor plan image file for Floor ${floorNumber}`}
+          aria-label={`Plan image file for ${what}`}
           onChange={(event) => {
             const [file] = event.target.files ?? [];
             // Reset so choosing the same file again still triggers a change.

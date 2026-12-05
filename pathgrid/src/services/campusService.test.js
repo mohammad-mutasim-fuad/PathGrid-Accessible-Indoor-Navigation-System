@@ -1,6 +1,9 @@
 import {
   campusOfBuilding,
   connectablePlaces,
+  emptySiteTopology,
+  isBuildingDoor,
+  SITE_ID,
   emptyCampus,
   endpointLabel,
   indexBuildingNodes,
@@ -102,4 +105,53 @@ test('endpoint labels and campus lookup', () => {
   expect(endpointLabel({ building_id: 'X', node_id: 'Y' })).toBe('X · Y');
   expect(campusOfBuilding([campus()], 'LIB').campus_id).toBe('MAIN');
   expect(campusOfBuilding([campus()], 'GYM')).toBeNull();
+});
+
+describe('site map validation (step 6b)', () => {
+  const site = (nodes, edges = []) => campus({ site_topology: { nodes, edges } });
+  const door = (overrides = {}) => ({
+    id: 'D1', type: 'entrance', x: 0, y: 0, name: 'Door', building_id: 'ENG', node_id: 'E1', ...overrides,
+  });
+  const path = (id) => ({
+    id, type: 'corridor', x: 1, y: 1, name: 'Path point',
+  });
+
+  test('a site with doors to every building is valid', () => {
+    const result = validateCampus(site([door(), door({ id: 'D2', building_id: 'LIB', node_id: 'L1' }), path('P1')]), { nodesByBuilding, buildingNames });
+    expect(result).toEqual({ errors: [], warnings: [] });
+  });
+
+  test('wrong kinds, incomplete doors and outside buildings are errors', () => {
+    const { errors } = validateCampus(site([
+      { ...path('R1'), type: 'room', name: 'Hut' },
+      door({ id: 'D2', node_id: undefined }),
+      door({ id: 'D3', building_id: 'GYM' }),
+    ]), { buildingNames });
+    expect(errors).toEqual(expect.arrayContaining([
+      'Site map: "Hut" must be a path point or a building door.',
+      'Site map: the building door "Door" needs a building and one of its entrances.',
+      'Site map: "Door" leads into GYM, which is not part of this campus.',
+    ]));
+  });
+
+  test('broken graphs are reported before anything else', () => {
+    const { errors } = validateCampus(site([path('P1')], [{ source: 'P1', target: 'NOPE' }]));
+    expect(errors[0]).toMatch(/^Site map: edges\[0\] has unknown target "NOPE"/);
+  });
+
+  test('missing entrances and buildings without doors are warnings', () => {
+    const { errors, warnings } = validateCampus(site([door({ node_id: 'GONE' })]), { nodesByBuilding, buildingNames });
+    expect(errors).toEqual([]);
+    expect(warnings).toEqual([
+      'Site map: "Door" points at "GONE", which no longer exists in Engineering.',
+      'Site map: Library has no door on the site map yet, so outdoor routes cannot reach it.',
+    ]);
+  });
+
+  test('isBuildingDoor and the empty site', () => {
+    expect(isBuildingDoor(door())).toBe(true);
+    expect(isBuildingDoor(path('P'))).toBe(false);
+    expect(emptySiteTopology()).toEqual({ nodes: [], edges: [] });
+    expect(SITE_ID).toBe('__site__');
+  });
 });

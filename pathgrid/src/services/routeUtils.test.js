@@ -2,6 +2,7 @@ import {
   buildMapUrl,
   describeRouteFailure,
   formatDistance,
+  EDITOR_MIN_CANVAS,
   getCanvasSize,
   getFloorGraph,
   getNextRouteFloor,
@@ -246,4 +247,10 @@ describe('destination links', () => {
     });
     expect(location).toMatchObject({ categoryLabel: 'Laboratory', department: 'Chemistry', keywords: ['Dr. Rahman'] });
   });
+});
+
+test('editors keep a minimum drawing area so the canvas does not shrink around the first points', () => {
+  expect(getCanvasSize(null, [{ x: 100, y: 100 }], EDITOR_MIN_CANVAS)).toEqual({ width: 1000, height: 600 });
+  expect(getCanvasSize(null, [{ x: 1500, y: 100 }], EDITOR_MIN_CANVAS)).toEqual({ width: 1560, height: 600 });
+  expect(getCanvasSize({ canvas_width: 400, canvas_height: 300 }, [], EDITOR_MIN_CANVAS)).toEqual({ width: 400, height: 300 });
 });
