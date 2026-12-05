@@ -416,3 +416,35 @@ describe('floor change costs', () => {
     expect(stairsEdge.weight % 300).toBe(0);
   });
 });
+
+describe('campuses', () => {
+  const twoBuildings = {
+    buildings: [{ building_id: 'ENG', building_name: 'Engineering' }, { building_id: 'LIB', building_name: 'Library' }],
+    floors: [],
+  };
+  const campus = {
+    campus_id: 'MAIN', campus_name: ' Main ', building_ids: ['ENG', 'LIB'], connections: [],
+  };
+
+  test('live repository checks other campuses before saving', async () => {
+    dbService.listCampuses.mockResolvedValue([{ campus_id: 'SOUTH', campus_name: 'South', building_ids: ['LIB'] }]);
+    await liveAdminRepository.saveCampus(campus);
+    expect(dbService.saveCampus).toHaveBeenCalledWith(campus, {
+      otherCampuses: [{ campus_id: 'SOUTH', campus_name: 'South', building_ids: ['LIB'] }],
+    });
+    await liveAdminRepository.deleteCampus('MAIN');
+    expect(dbService.deleteCampus).toHaveBeenCalledWith('MAIN');
+  });
+
+  test('demo repository saves, validates and deletes campuses', async () => {
+    const repo = createDemoAdminRepository(twoBuildings);
+    await expect(repo.listCampuses()).resolves.toEqual([]);
+    await repo.saveCampus(campus);
+    const [saved] = await repo.listCampuses();
+    expect(saved).toMatchObject({ campus_id: 'MAIN', campus_name: 'Main', building_ids: ['ENG', 'LIB'], isMapUpdated: true });
+    await expect(repo.saveCampus({ ...campus, campus_id: 'OTHER', building_ids: ['LIB'] }))
+      .rejects.toThrow(/already belongs to Main/);
+    await repo.deleteCampus('MAIN');
+    await expect(repo.listCampuses()).resolves.toEqual([]);
+  });
+});

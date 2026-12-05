@@ -103,6 +103,22 @@ service cloud.firestore {
         && data.updated_at is string && data.updated_at.size() <= 40;
     }
 
+    // Campuses (see src/services/campusService.js): buildings + connections.
+    // Connection contents are validated by the client; the rules bound sizes.
+    function isValidCampus(campusId) {
+      let data = request.resource.data;
+      return data.keys().hasOnly([
+          'campus_id', 'campus_name', 'building_ids', 'connections', 'isMapUpdated', 'last_updated_timestamp'
+        ])
+        && data.campus_id == campusId
+        && campusId.matches('^[A-Z0-9][A-Z0-9_]{0,59}$')
+        && data.campus_name is string && data.campus_name.size() > 0 && data.campus_name.size() <= 200
+        && data.building_ids is list && data.building_ids.size() <= 200
+        && data.connections is list && data.connections.size() <= 1000
+        && (!('isMapUpdated' in data) || data.isMapUpdated is bool)
+        && isOptionalString(data, 'last_updated_timestamp', 40);
+    }
+
     // Identity fields may never change once written.
     function keepsField(field) {
       return request.resource.data[field] == resource.data[field];
@@ -130,6 +146,12 @@ service cloud.firestore {
       allow create: if isAdmin() && isValidFloorPlan(planId);
       allow update: if isAdmin() && isValidFloorPlan(planId)
         && keepsField('building_id') && keepsField('floor_number');
+      allow delete: if isAdmin();
+    }
+
+    match /campuses/{campusId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidCampus(campusId);
       allow delete: if isAdmin();
     }
 

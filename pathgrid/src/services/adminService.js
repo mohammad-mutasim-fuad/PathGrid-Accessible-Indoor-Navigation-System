@@ -9,6 +9,7 @@
  */
 import {
   addFloor,
+  deleteCampus,
   deleteFloor,
   getBuilding,
   getFloorPlan,
@@ -16,6 +17,8 @@ import {
   saveBuildingScale,
   saveFloorPlan,
   saveTransitionWeights,
+  listCampuses,
+  saveCampus,
   getBuildingFloors,
   listBuildings,
   normalizeBuilding,
@@ -29,6 +32,7 @@ import {
   floorDocId, getNextFloorNumber, planFloorDeletion, validateTransitionWeights,
 } from './graphBuilder';
 import { canvasSizeWithPlan, floorPlanPointer } from './floorPlanService';
+import { validateCampus } from './campusService';
 import {
   MAX_UNITS_PER_METER, MIN_UNITS_PER_METER, rescaleTopology,
 } from './distance';
@@ -115,6 +119,10 @@ export const liveAdminRepository = Object.freeze({
   saveBuildingScale: (buildingId, unitsPerMeter) => saveBuildingScale(buildingId, unitsPerMeter),
   /** Sets the floor-change costs ({ elevator, stairs } metres per floor). */
   saveTransitionWeights: (buildingId, weights) => saveTransitionWeights(buildingId, weights),
+  listCampuses: () => listCampuses(),
+  /** Creates or replaces a campus (validated, incl. one campus per building). */
+  saveCampus: async (campus) => saveCampus(campus, { otherCampuses: await listCampuses() }),
+  deleteCampus: (campusId) => deleteCampus(campusId),
 });
 
 /**
@@ -123,6 +131,7 @@ export const liveAdminRepository = Object.freeze({
  */
 export const createDemoAdminRepository = (seed = mockMapData) => {
   const store = clone(seed);
+  store.campuses = store.campuses ?? [];
   // Floor plan documents by id, like the live `floor_plans` collection.
   const plans = new Map();
 
@@ -300,6 +309,24 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
       const building = findBuilding(buildingId);
       building.transition_weights = { elevator: weights.elevator, stairs: weights.stairs };
       touch(building);
+    },
+    listCampuses: async () => clone(store.campuses),
+    /** Mirrors dbService.saveCampus in memory. */
+    saveCampus: async (campus) => {
+      const { errors } = validateCampus(campus, { otherCampuses: store.campuses });
+      if (errors.length > 0) throw new Error(errors.join(' '));
+      const saved = {
+        campus_id: campus.campus_id,
+        campus_name: campus.campus_name.trim(),
+        building_ids: clone(campus.building_ids),
+        connections: clone(campus.connections),
+        isMapUpdated: true,
+        last_updated_timestamp: new Date().toISOString(),
+      };
+      store.campuses = [...store.campuses.filter((c) => c.campus_id !== campus.campus_id), saved];
+    },
+    deleteCampus: async (campusId) => {
+      store.campuses = store.campuses.filter((c) => c.campus_id !== campusId);
     },
     /** Restores the bundled sample building (mirrors the live seed). */
     seedSampleData: async () => {

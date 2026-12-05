@@ -3,7 +3,7 @@ import {
   Link, NavLink, Outlet, useMatch, useNavigate,
 } from 'react-router-dom';
 import {
-  ExternalLink, FlaskConical, LayoutDashboard, LogOut, Map as MapIcon, PenTool, QrCode, Settings as SettingsIcon,
+  ExternalLink, FlaskConical, LayoutDashboard, LogOut, Map as MapIcon, PenTool, QrCode, Settings as SettingsIcon, Waypoints,
 } from 'lucide-react';
 import { useAdminAuth } from './AdminAuthContext';
 import { useAdminData } from './AdminDataContext';
@@ -13,6 +13,7 @@ import OfflineBanner from '../OfflineBanner';
 const NAV_ITEMS = [
   { to: '/admin/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/admin/editor', label: 'Map Editor', icon: PenTool },
+  { to: '/admin/campus', label: 'Campus', icon: Waypoints },
   { to: '/admin/qr-codes', label: 'QR Codes', icon: QrCode },
   { to: '/admin/settings', label: 'Settings', icon: SettingsIcon },
 ];

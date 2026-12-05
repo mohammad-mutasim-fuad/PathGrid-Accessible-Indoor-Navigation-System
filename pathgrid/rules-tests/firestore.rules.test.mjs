@@ -536,3 +536,50 @@ describe('Floor change costs (dbService.saveTransitionWeights batch)', () => {
     await assertFails(saveWeights(listedAdminDb(), 'cheap'));
   });
 });
+
+describe('Campuses (dbService.saveCampus / deleteCampus)', () => {
+  const CAMPUS = {
+    campus_id: 'MAIN_CAMPUS',
+    campus_name: 'Main Campus',
+    building_ids: ['ENG_MAIN', 'LIB'],
+    connections: [{
+      id: 'C1',
+      from: { building_id: 'ENG_MAIN', node_id: 'N101' },
+      to: { building_id: 'LIB', node_id: 'L1' },
+      distance_m: 120,
+      is_accessible: true,
+    }],
+    isMapUpdated: true,
+    last_updated_timestamp: '2026-12-05T10:00:00.000Z',
+  };
+  const save = (db, data = CAMPUS, id = 'MAIN_CAMPUS') => {
+    const batch = writeBatch(db);
+    batch.set(doc(db, `campuses/${id}`), data);
+    return batch.commit();
+  };
+
+  test('admins can create, replace and delete a campus; anyone can read it', async () => {
+    await assertSucceeds(save(listedAdminDb()));
+    await assertSucceeds(save(claimAdminDb(), { ...CAMPUS, campus_name: 'Main Campus (North)' }));
+    await assertSucceeds(getDoc(doc(publicDb(), 'campuses/MAIN_CAMPUS')));
+    await assertSucceeds(getDocs(collection(publicDb(), 'campuses')));
+    await assertSucceeds(deleteDoc(doc(listedAdminDb(), 'campuses/MAIN_CAMPUS')));
+  });
+
+  test('visitors and signed-in non-admins cannot write campuses', async () => {
+    await assertFails(save(publicDb()));
+    await assertFails(save(userDb()));
+    await assertSucceeds(save(listedAdminDb()));
+    await assertFails(deleteDoc(doc(userDb(), 'campuses/MAIN_CAMPUS')));
+  });
+
+  test('malformed campuses are rejected', async () => {
+    const db = listedAdminDb();
+    await assertFails(save(db, { ...CAMPUS, campus_id: 'OTHER' }));
+    await assertFails(save(db, { ...CAMPUS, campus_id: 'main' }, 'main'));
+    await assertFails(save(db, { ...CAMPUS, campus_name: '' }));
+    await assertFails(save(db, { ...CAMPUS, building_ids: 'ENG_MAIN' }));
+    await assertFails(save(db, { ...CAMPUS, connections: {} }));
+    await assertFails(save(db, { ...CAMPUS, extra: 1 }));
+  });
+});

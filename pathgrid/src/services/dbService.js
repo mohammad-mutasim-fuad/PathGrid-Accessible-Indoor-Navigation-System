@@ -5,6 +5,7 @@
  *   buildings/{building_id}            building metadata + isMapUpdated flag
  *   floors/{building_id}_FL{nn}        one document per floor, packed graph_topology
  *   floor_plans/{building_id}_FL{nn}   compressed floor plan image (see floorPlanService)
+ *   campuses/{campus_id}               buildings of a campus + connections between them
  *
  * Public reads fall back to src/data/mockMapData.json when Firebase is not
  * configured or the network/cache cannot serve the request. Admin writes
@@ -31,9 +32,11 @@ import {
 import {
   MAX_UNITS_PER_METER, MIN_UNITS_PER_METER, rescaleTopology,
 } from './distance';
+import { validateCampus } from './campusService';
 import mockMapData from '../data/mockMapData.json';
 
 export { FLOOR_PLANS_COLLECTION };
+export const CAMPUSES_COLLECTION = 'campuses';
 export const BUILDINGS_COLLECTION = 'buildings';
 export const FLOORS_COLLECTION = 'floors';
 
@@ -131,6 +134,59 @@ export const listBuildings = async () => {
   if (!isFirebaseConfigured) return getMockBuildings();
   const snap = await getDocs(collection(db, BUILDINGS_COLLECTION));
   return snap.docs.map(buildingFromSnapshot);
+};
+
+/* ------------------------------------------------------------------------- */
+/* Campuses                                                                   */
+/* ------------------------------------------------------------------------- */
+
+/** Fills defaults so partial campus documents are safe to use. */
+export const normalizeCampus = (id, data = {}) => ({
+  ...data,
+  campus_id: typeof data.campus_id === 'string' && data.campus_id ? data.campus_id : id,
+  campus_name: data.campus_name ?? id,
+  building_ids: Array.isArray(data.building_ids) ? data.building_ids : [],
+  connections: Array.isArray(data.connections) ? data.connections : [],
+});
+
+/** Lists campuses ([] when Firebase is not configured). */
+export const listCampuses = async () => {
+  if (!isFirebaseConfigured) return [];
+  const snap = await getDocs(collection(db, CAMPUSES_COLLECTION));
+  return snap.docs.map((campusDoc) => normalizeCampus(campusDoc.id, campusDoc.data()));
+};
+
+/** Reads one campus, or null. */
+export const getCampus = async (campusId) => {
+  if (!isFirebaseConfigured || !campusId) return null;
+  const snap = await getDoc(doc(db, CAMPUSES_COLLECTION, campusId));
+  return snap.exists() ? normalizeCampus(snap.id, snap.data()) : null;
+};
+
+/** Fields a campus document may contain (mirrors firestore.rules). */
+const CAMPUS_FIELDS = ['campus_id', 'campus_name', 'building_ids', 'connections'];
+
+/**
+ * Creates or replaces a campus after validation. `otherCampuses` lets the
+ * caller enforce "one campus per building" against the latest list.
+ */
+export const saveCampus = async (campus, { otherCampuses = [] } = {}) => {
+  const { errors } = validateCampus(campus, { otherCampuses });
+  if (errors.length > 0) throw new Error(errors.join(' '));
+  const firestore = requireDb();
+  const data = Object.fromEntries(CAMPUS_FIELDS.map((field) => [field, campus[field]]));
+  data.campus_name = data.campus_name.trim();
+  const batch = writeBatch(firestore);
+  batch.set(doc(firestore, CAMPUSES_COLLECTION, campus.campus_id), { ...data, ...mapUpdatedFields() });
+  await batch.commit();
+};
+
+export const deleteCampus = async (campusId) => {
+  if (!campusId) throw new TypeError('campusId is required.');
+  const firestore = requireDb();
+  const batch = writeBatch(firestore);
+  batch.delete(doc(firestore, CAMPUSES_COLLECTION, campusId));
+  await batch.commit();
 };
 
 /** Reads one building's metadata, or null if it does not exist. */
