@@ -115,6 +115,49 @@ const defaultEdgeProps = (a, b) => {
 };
 
 /* ------------------------------------------------------------------------- */
+/* Scan drafts (roadmap step 2)                                               */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * Turns scanner walkways ({ nodes: [{x, y}], edges: [[i, j]] } in map units)
+ * into editor nodes/edges: corridor nodes with fresh ids for `floorNumber`
+ * and corridor edges weighted in metres.
+ *
+ * @returns {{ nodes: object[], edges: object[] }}
+ */
+export const buildScanDraft = ({
+  walkways, floorNumber, takenIds = new Set(), unitsPerMeter,
+}) => {
+  const taken = new Set(takenIds);
+  const nodes = (walkways?.nodes ?? []).map(({ x, y }) => {
+    const id = nextNodeId(floorNumber, 'corridor', taken);
+    taken.add(id);
+    return createNode({
+      id, type: 'corridor', x, y, name: 'Walkway point',
+    });
+  });
+  const seen = new Set();
+  const edges = [];
+  (walkways?.edges ?? []).forEach(([i, j]) => {
+    const a = nodes[i];
+    const b = nodes[j];
+    if (!a || !b || a === b) return;
+    const key = i < j ? `${i}-${j}` : `${j}-${i}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    edges.push({
+      source: a.id, target: b.id, weight: computeEdgeWeight(a, b, unitsPerMeter), ...defaultEdgeProps(a, b),
+    });
+  });
+  return { nodes, edges };
+};
+
+/** Ids of corridor nodes, i.e. what "replace existing walkways" removes. */
+export const corridorNodeIds = (topology) => (topology?.nodes ?? [])
+  .filter((node) => node.type === 'corridor')
+  .map((node) => node.id);
+
+/* ------------------------------------------------------------------------- */
 /* Editor reducer (with undo/redo history)                                    */
 /* ------------------------------------------------------------------------- */
 
@@ -206,6 +249,21 @@ const transform = (topology, action) => {
       return nextEdges.length === edges.length ? null : { nodes, edges: nextEdges };
     }
 
+    case 'applyDraft': {
+      // Optionally remove nodes (and their edges) first, then add the draft.
+      const remove = new Set(action.removeNodeIds ?? []);
+      const keptNodes = nodes.filter((node) => !remove.has(node.id));
+      const ids = new Set(keptNodes.map((node) => node.id));
+      const added = (action.nodes ?? []).filter((node) => node?.id && !ids.has(node.id));
+      added.forEach((node) => ids.add(node.id));
+      const keptEdges = edges.filter((edge) => !remove.has(edge.source) && !remove.has(edge.target));
+      const addedEdges = (action.edges ?? []).filter((edge) => ids.has(edge.source) && ids.has(edge.target)
+        && edge.source !== edge.target
+        && !keptEdges.some((existing) => connects(existing, edge.source, edge.target)));
+      if (remove.size === 0 && added.length === 0 && addedEdges.length === 0) return null;
+      return { nodes: [...keptNodes, ...added], edges: [...keptEdges, ...addedEdges] };
+    }
+
     default:
       return null;
   }
@@ -220,6 +278,7 @@ const transform = (topology, action) => {
  *   addEdge {source, target, unitsPerMeter}
  *   updateEdge {source, target, changes}
  *   deleteEdge {source, target}
+ *   applyDraft {nodes, edges, removeNodeIds?} – one undo step for a whole scan
  *   undo / redo
  */
 export const editorReducer = (state, action) => {

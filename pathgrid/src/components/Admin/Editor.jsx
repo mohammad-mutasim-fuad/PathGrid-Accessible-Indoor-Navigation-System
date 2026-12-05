@@ -9,6 +9,7 @@ import { useAdminData } from './AdminDataContext';
 import EditorCanvas from './EditorCanvas';
 import FloorPlanPanel from './FloorPlanPanel';
 import ScaleCalibrationPanel from './ScaleCalibrationPanel';
+import ScanPanel from './ScanPanel';
 import useFloorPlanSource from '../../hooks/useFloorPlanSource';
 import {
   BUTTON, Card, ErrorNotice, INPUT, PageHeader,
@@ -444,6 +445,8 @@ export default function Editor() {
   const [showPlan, setShowPlan] = useState(true);
   const [planOpacity, setPlanOpacity] = useState(0.6);
   const [measurePoints, setMeasurePoints] = useState([]);
+  // Walkways found by "Scan floor plan", shown until accepted or discarded.
+  const [scanDraft, setScanDraft] = useState(null);
   // Plan uploads and scale changes reload the building; edits made meanwhile would be lost.
   const [dataOperationBusy, setDataOperationBusy] = useState(false);
 
@@ -696,6 +699,7 @@ export default function Editor() {
     setConnectSourceId(null);
     setPendingLinks([]);
     setMeasurePoints([]);
+    setScanDraft(null);
   }, []);
 
   const changeFloor = (next) => {
@@ -1048,6 +1052,7 @@ export default function Editor() {
               floorPlanImageUrl={showPlan ? floorPlan.src : ''}
               planOpacity={planOpacity}
               measurement={tool === 'measure' ? measurePoints : null}
+              draft={scanDraft}
               selection={selection}
               connectSourceId={connectSourceId}
               cursor={TOOLS.find((t) => t.id === tool)?.cursor}
@@ -1101,6 +1106,26 @@ export default function Editor() {
             onCalibrate={() => selectTool('measure')}
             onBusyChange={setDataOperationBusy}
           />
+
+          {floorPlan.src && (
+            <ScanPanel
+              key={floorNumber}
+              floorNumber={floorNumber}
+              planSrc={floorPlan.src}
+              topology={topology}
+              takenIds={takenIds}
+              unitsPerMeter={unitsPerMeter}
+              isScaleSet={Number.isFinite(building?.units_per_meter)}
+              onPreview={setScanDraft}
+              onAccept={(draft) => {
+                dispatch({ type: 'applyDraft', ...draft });
+                setSelection(null);
+                setConnectSourceId(null);
+                clearTransient();
+              }}
+              disabled={floorOperationBusy}
+            />
+          )}
 
           <Card title={selectedNode ? 'Node properties' : selectedEdge ? 'Connection properties' : 'Properties'}>
             {selectedNode && (

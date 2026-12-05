@@ -6,6 +6,8 @@ import {
   planVerticalUnlink,
   computeEdgeWeight,
   computeUnitsPerMeter,
+  buildScanDraft,
+  corridorNodeIds,
   rescaleTopology,
   createNode,
   editorReducer,
@@ -336,5 +338,65 @@ describe('scale calibration', () => {
     const same = rescaleTopology(topology, 10, 10);
     expect(same.rescaled).toBe(1);
     expect(same.topology.edges.map((e) => e.weight)).toEqual([50, 99, 40, 3]);
+  });
+});
+
+describe('scan drafts', () => {
+  const walkways = {
+    nodes: [{ x: 0, y: 0 }, { x: 300, y: 400 }, { x: 600, y: 400 }],
+    edges: [[0, 1], [1, 2], [2, 1], [1, 1], [0, 9]],
+  };
+
+  test('buildScanDraft creates corridor nodes with free ids and weighted edges', () => {
+    const draft = buildScanDraft({
+      walkways, floorNumber: 2, takenIds: new Set(['F2_HALL_1']), unitsPerMeter: 10,
+    });
+    expect(draft.nodes.map((n) => [n.id, n.type, n.x, n.y])).toEqual([
+      ['F2_HALL_2', 'corridor', 0, 0], ['F2_HALL_3', 'corridor', 300, 400], ['F2_HALL_4', 'corridor', 600, 400],
+    ]);
+    expect(draft.nodes[0].name).toBe('Walkway point');
+    expect(draft.edges).toEqual([
+      { source: 'F2_HALL_2', target: 'F2_HALL_3', weight: 50, type: 'corridor', is_accessible: true },
+      { source: 'F2_HALL_3', target: 'F2_HALL_4', weight: 30, type: 'corridor', is_accessible: true },
+    ]);
+  });
+
+  test('buildScanDraft tolerates an empty scan', () => {
+    expect(buildScanDraft({ walkways: undefined, floorNumber: 1 })).toEqual({ nodes: [], edges: [] });
+  });
+
+  test('applyDraft adds a whole scan as one undo step', () => {
+    const start = initEditorState({ nodes: [node('R1', 0, 0, { type: 'room' })], edges: [] });
+    const draft = buildScanDraft({ walkways, floorNumber: 1, takenIds: new Set(['R1']) });
+    const next = editorReducer(start, { type: 'applyDraft', ...draft });
+    expect(next.topology.nodes).toHaveLength(4);
+    expect(next.topology.edges).toHaveLength(2);
+    expect(editorReducer(next, { type: 'undo' }).topology).toEqual(start.topology);
+  });
+
+  test('applyDraft can replace existing corridor nodes and their edges', () => {
+    const topology = {
+      nodes: [node('R1', 0, 0, { type: 'room' }), node('H1', 10, 0), node('H2', 20, 0)],
+      edges: [{ source: 'R1', target: 'H1', weight: 1 }, { source: 'H1', target: 'H2', weight: 1 }],
+    };
+    expect(corridorNodeIds(topology)).toEqual(['H1', 'H2']);
+    const draft = buildScanDraft({ walkways, floorNumber: 1, takenIds: new Set(['R1']) });
+    const next = editorReducer(initEditorState(topology), {
+      type: 'applyDraft', ...draft, removeNodeIds: corridorNodeIds(topology),
+    });
+    expect(next.topology.nodes.map((n) => n.id)).toEqual(['R1', 'F1_HALL_1', 'F1_HALL_2', 'F1_HALL_3']);
+    expect(next.topology.edges.every((e) => e.source !== 'H1' && e.target !== 'H1')).toBe(true);
+  });
+
+  test('applyDraft skips clashing ids, dangling and duplicate edges, and no-ops', () => {
+    const start = initEditorState({ nodes: [node('A', 0, 0), node('B', 5, 0)], edges: [{ source: 'A', target: 'B' }] });
+    const next = editorReducer(start, {
+      type: 'applyDraft',
+      nodes: [node('A', 99, 99), node('C', 9, 0)],
+      edges: [{ source: 'B', target: 'A' }, { source: 'C', target: 'Z' }, { source: 'B', target: 'C' }],
+    });
+    expect(next.topology.nodes.find((n) => n.id === 'A').x).toBe(0);
+    expect(next.topology.edges).toEqual([{ source: 'A', target: 'B' }, { source: 'B', target: 'C' }]);
+    expect(editorReducer(start, { type: 'applyDraft', nodes: [], edges: [] })).toBe(start);
   });
 });
