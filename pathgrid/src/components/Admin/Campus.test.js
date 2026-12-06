@@ -12,6 +12,7 @@ import Campus from './Campus';
 import { useAdminData } from './AdminDataContext';
 import { createDemoAdminRepository } from '../../services/adminService';
 import mockMapData from '../../data/mockMapData.json';
+import { canEditItem } from '../../services/adminRoles';
 
 jest.mock('./AdminDataContext', () => ({ useAdminData: jest.fn() }));
 
@@ -41,11 +42,20 @@ let repo;
 const pendingLoads = new Set();
 const settle = () => waitFor(() => expect(pendingLoads.size).toBe(0));
 
-const renderCampus = async () => {
+const SUPER = { uid: 'admin-1', email: 'admin@university.edu', role: 'super' };
+
+const renderCampus = async (profile = SUPER) => {
+  const all = await repo.listBuildings();
   useAdminData.mockReturnValue({
-    buildings: await repo.listBuildings(),
+    buildings: all.filter((b) => canEditItem(profile, b)),
+    allBuildings: all,
     buildingId: 'ENG_MAIN',
     mode: 'demo',
+    profile,
+    isSuper: profile.role === 'super',
+    canEdit: (item) => canEditItem(profile, item),
+    listAdmins: repo.listAdmins,
+    setCampusEditors: repo.setCampusEditors,
     listCampuses: repo.listCampuses,
     saveCampus: repo.saveCampus,
     deleteCampus: repo.deleteCampus,
@@ -202,4 +212,35 @@ test('a saved campus links to its site map editor', async () => {
   await createMainCampus();
   expect(screen.getByRole('link', { name: 'Open site map editor' })).toHaveAttribute('href', '/admin/campus/site?campus=MAIN_CAMPUS');
   await settle();
+});
+
+test('super admins choose campus editors', async () => {
+  await repo.addAdmin({ email: 'ana@university.edu', role: 'editor' }, SUPER);
+  await renderCampus();
+  await createMainCampus();
+  const picker = within(screen.getByRole('group', { name: 'Who may edit this campus besides super admins' }));
+  userEvent.click(await picker.findByRole('checkbox', { name: 'ana@university.edu' }));
+  userEvent.click(screen.getByRole('button', { name: 'Save editors' }));
+  expect(await screen.findByText('Editors of Main Campus saved (demo session only).')).toBeInTheDocument();
+  const [campus] = await repo.listCampuses();
+  expect(campus.editors).toEqual(['demo-user-1']);
+});
+
+test('editors only see campuses that list them, cannot delete, and cannot add buildings edited by others', async () => {
+  await repo.saveCampus({
+    campus_id: 'MAIN', campus_name: 'Main', building_ids: ['LIB'], connections: [], editors: ['ed-1'],
+  });
+  await repo.saveCampus({
+    campus_id: 'NORTH', campus_name: 'North', building_ids: [], connections: [],
+  });
+  await renderCampus({ uid: 'ed-1', email: 'ed@university.edu', role: 'editor' });
+  await settle();
+  expect(await screen.findByLabelText('Name')).toHaveValue('Main');
+  expect(screen.queryByRole('combobox', { name: /Campus/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Delete campus' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'Editors' })).not.toBeInTheDocument();
+  const members = within(screen.getByRole('list', { name: 'Campus buildings' }));
+  // The Library is a member but edited by others; ENG_MAIN is not listed at all.
+  expect(members.getByRole('checkbox', { name: /Library/ })).toBeDisabled();
+  expect(members.queryByRole('checkbox', { name: /Engineering/ })).not.toBeInTheDocument();
 });

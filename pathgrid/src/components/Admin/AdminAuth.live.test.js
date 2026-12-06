@@ -2,14 +2,17 @@
  * Admin portal with Firebase configured: real (mocked) Email/Password auth,
  * no demo mode, and writes going through the live repository.
  */
-import { render, screen, waitFor } from '@testing-library/react';
+import {
+  render, screen, waitFor, within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../../App';
 import {
-  signInAdmin, signOutAdmin, subscribeToAuthChanges,
+  getCurrentFirebaseUser, signInAdmin, signOutAdmin, subscribeToAuthChanges,
 } from '../../services/authService';
 import { liveAdminRepository } from '../../services/adminService';
+import { loadAdminProfile, sendVerification } from '../../services/adminUsersService';
 // Warm the lazily loaded admin chunk so tests don't race a cold module load.
 import './AdminRoutes';
 
@@ -28,8 +31,15 @@ jest.mock('../../services/authService', () => {
     subscribeToAuthChanges: jest.fn(),
     signInAdmin: jest.fn(),
     signOutAdmin: jest.fn(),
+    getCurrentFirebaseUser: jest.fn(),
   };
 });
+
+// Role lookup (admins/{uid} + invitations) is mocked per test.
+jest.mock('../../services/adminUsersService', () => ({
+  loadAdminProfile: jest.fn(),
+  sendVerification: jest.fn(),
+}));
 
 // Live repository backed by an in-memory store, with spies on the writes.
 // CRA enables `resetMocks`, so implementations are re-attached in beforeEach.
@@ -73,8 +83,18 @@ const mockAuthState = (user) => {
   });
 };
 
+const SUPER = { uid: 'u-1', email: 'facilities@university.edu', role: 'super' };
+/** The Firebase user object the role check reads. */
+const firebaseUser = {
+  uid: 'u-1', email: 'facilities@university.edu', reload: jest.fn(), getIdToken: jest.fn(),
+};
+
 beforeEach(() => {
   window.sessionStorage.clear();
+  getCurrentFirebaseUser.mockReturnValue(firebaseUser);
+  firebaseUser.reload.mockResolvedValue();
+  firebaseUser.getIdToken.mockResolvedValue('token');
+  loadAdminProfile.mockResolvedValue({ profile: SUPER });
   const { backingStore } = liveAdminRepository;
   liveAdminRepository.setElevatorOutOfService.mockImplementation(backingStore.setElevatorOutOfService);
   liveAdminRepository.setEdgeOutOfService.mockImplementation(backingStore.setEdgeOutOfService);
@@ -142,6 +162,69 @@ describe('route protection with Firebase Auth', () => {
     userEvent.click(screen.getAllByRole('button', { name: 'Logout' })[0]);
     expect(await screen.findByRole('heading', { name: /Administrator sign in/ })).toBeInTheDocument();
     expect(signOutAdmin).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('roles', () => {
+  test('an account without an admin role sees why, and can check again after being added', async () => {
+    mockAuthState(ADMIN);
+    loadAdminProfile.mockResolvedValueOnce({ profile: null, reason: 'not-admin' });
+    renderAt('/admin/dashboard');
+    expect(await screen.findByRole('heading', { name: 'This account is not an admin' })).toBeInTheDocument();
+    expect(screen.getByText(/Ask a super admin to add this email address/)).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1, name: 'Dashboard' })).not.toBeInTheDocument();
+
+    userEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Dashboard' })).toBeInTheDocument();
+    expect(firebaseUser.reload).toHaveBeenCalled();
+  });
+
+  test('an invitation waiting for a verified email offers the verification email', async () => {
+    mockAuthState(ADMIN);
+    loadAdminProfile.mockResolvedValue({ profile: null, reason: 'unverified' });
+    sendVerification.mockResolvedValue();
+    renderAt('/admin/dashboard');
+    expect(await screen.findByRole('heading', { name: 'Verify your email to continue' })).toBeInTheDocument();
+    userEvent.click(screen.getByRole('button', { name: 'Send verification email' }));
+    expect(await screen.findByText(/A verification link was sent to facilities@university.edu/)).toBeInTheDocument();
+    expect(sendVerification).toHaveBeenCalledWith(firebaseUser);
+  });
+
+  test('editors only see buildings that list them, and no Admins page', async () => {
+    mockAuthState(ADMIN);
+    loadAdminProfile.mockResolvedValue({ profile: { ...SUPER, role: 'editor' } });
+    renderAt('/admin/dashboard');
+    // The sample building does not list this editor.
+    expect(await screen.findByText(/You have not been given any buildings to edit yet/)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Admins' })).not.toBeInTheDocument();
+  });
+
+  test('an editor creates a building that lists them, works on it, and cannot delete buildings', async () => {
+    mockAuthState(ADMIN);
+    loadAdminProfile.mockResolvedValue({ profile: { ...SUPER, role: 'editor' } });
+    renderAt('/admin/buildings');
+    await screen.findByRole('heading', { level: 1, name: 'Buildings' });
+    expect(screen.getByText(/You have no buildings to edit yet/)).toBeInTheDocument();
+
+    userEvent.type(screen.getByLabelText('Building name'), 'Editor Annex');
+    userEvent.click(screen.getByRole('button', { name: 'Create building' }));
+    expect(await screen.findByText(/Created Editor Annex \(EDITOR_ANNEX\)/)).toBeInTheDocument();
+    const { building } = await liveAdminRepository.backingStore.loadBuilding('EDITOR_ANNEX');
+    expect(building.editors).toEqual(['u-1']);
+
+    // Only their own building is listed, without a Delete button or editor controls.
+    expect(await screen.findByRole('heading', { name: 'All buildings (1)' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Delete / })).not.toBeInTheDocument();
+    userEvent.click(screen.getByRole('button', { name: 'Edit Editor Annex' }));
+    expect(screen.queryByRole('group', { name: 'Editors of this building' })).not.toBeInTheDocument();
+    expect(await within(screen.getByLabelText('Default floor')).findByRole('option', { name: 'Floor 1' })).toBeInTheDocument();
+  });
+
+  test('super admins see the Admins page link', async () => {
+    mockAuthState(ADMIN);
+    renderAt('/admin/dashboard');
+    await screen.findByRole('heading', { level: 1, name: 'Dashboard' });
+    expect(screen.getByRole('link', { name: 'Admins' })).toBeInTheDocument();
   });
 });
 

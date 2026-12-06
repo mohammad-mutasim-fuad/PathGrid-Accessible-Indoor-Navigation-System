@@ -3,12 +3,14 @@ import {
   Link, NavLink, Outlet, useMatch, useNavigate,
 } from 'react-router-dom';
 import {
-  Building2, ExternalLink, FlaskConical, LayoutDashboard, LogOut, Map as MapIcon, PenTool, QrCode, Settings as SettingsIcon, Waypoints,
+  Building2, ExternalLink, FlaskConical, LayoutDashboard, LogOut, Map as MapIcon, PenTool, QrCode, Settings as SettingsIcon,
+  UsersRound, Waypoints,
 } from 'lucide-react';
 import { useAdminAuth } from './AdminAuthContext';
 import { useAdminData } from './AdminDataContext';
 import { AdminLoading, ErrorNotice } from './AdminUi';
 import OfflineBanner from '../OfflineBanner';
+import { roleLabel } from '../../services/adminRoles';
 
 const NAV_ITEMS = [
   { to: '/admin/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -17,6 +19,7 @@ const NAV_ITEMS = [
   { to: '/admin/campus', label: 'Campus', icon: Waypoints },
   { to: '/admin/qr-codes', label: 'QR Codes', icon: QrCode },
   { to: '/admin/settings', label: 'Settings', icon: SettingsIcon },
+  { to: '/admin/admins', label: 'Admins', icon: UsersRound, superOnly: true },
 ];
 
 const navLinkClass = ({ isActive }) => `flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm font-semibold transition focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-white ${
@@ -30,11 +33,14 @@ const navLinkClass = ({ isActive }) => `flex min-h-11 items-center gap-3 rounded
 export default function AdminLayout() {
   const { user, isDemo, signOut } = useAdminAuth();
   const {
-    buildings, buildingId, selectBuilding, building, status, error, retry,
+    buildings, allBuildings, buildingId, selectBuilding, building, status, error, retry, isSuper, profile,
   } = useAdminData();
+  // An editor in a non-empty database who has no buildings of their own yet.
+  const isUnassignedEditor = !isSuper && (allBuildings?.length ?? 0) > 0;
   const navigate = useNavigate();
   const isSettingsRoute = useMatch('/admin/settings') !== null;
   const isBuildingsRoute = useMatch('/admin/buildings') !== null;
+  const isAdminsRoute = useMatch('/admin/admins') !== null;
   const [signingOut, setSigningOut] = useState(false);
 
   const handleLogout = async () => {
@@ -74,7 +80,7 @@ export default function AdminLayout() {
         </div>
 
         <nav aria-label="Admin" className="flex gap-1 overflow-x-auto px-3 pb-3 lg:flex-1 lg:flex-col lg:overflow-visible">
-          {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+          {NAV_ITEMS.filter((item) => isSuper || !item.superOnly).map(({ to, label, icon: Icon }) => (
             <NavLink key={to} to={to} className={navLinkClass}>
               <Icon aria-hidden="true" className="h-5 w-5 shrink-0" />
               <span className="whitespace-nowrap">{label}</span>
@@ -94,6 +100,7 @@ export default function AdminLayout() {
           <p className="truncate px-3 pt-2 text-xs text-slate-400" title={user?.email}>
             {`Signed in as ${user?.email ?? ''}`}
           </p>
+          {profile && <p className="px-3 text-xs text-slate-400">{roleLabel(profile.role)}</p>}
           {logoutButton('mt-1 w-full')}
         </div>
       </aside>
@@ -131,9 +138,15 @@ export default function AdminLayout() {
           {status === 'empty' && isBuildingsRoute && (
             <>
               <p role="note" className="mb-6 rounded-lg border-2 border-blue-700 bg-blue-50 px-4 py-3 text-sm text-blue-950">
-                <strong>No buildings yet.</strong>
-                {' '}
-                Create your first building below.
+                {isUnassignedEditor ? (
+                  'You have no buildings to edit yet. Create one below, or ask a super admin to assign you one.'
+                ) : (
+                  <>
+                    <strong>No buildings yet.</strong>
+                    {' '}
+                    Create your first building below.
+                  </>
+                )}
               </p>
               <Outlet />
             </>
@@ -151,7 +164,18 @@ export default function AdminLayout() {
               <Outlet />
             </>
           )}
-          {status === 'empty' && !isSettingsRoute && !isBuildingsRoute && (
+          {status === 'empty' && isAdminsRoute && <Outlet />}
+          {status === 'empty' && !isSettingsRoute && !isBuildingsRoute && !isAdminsRoute && isUnassignedEditor && (
+            <div className="space-y-3">
+              <p role="note" className="rounded-lg border-2 border-blue-700 bg-blue-50 px-4 py-3 text-sm text-blue-950">
+                You have not been given any buildings to edit yet. Ask a super admin to assign you one, or
+                {' '}
+                <Link to="/admin/buildings" className="font-semibold underline">create a building</Link>
+                .
+              </p>
+            </div>
+          )}
+          {status === 'empty' && !isSettingsRoute && !isBuildingsRoute && !isAdminsRoute && !isUnassignedEditor && (
             <div className="space-y-3">
               <ErrorNotice message="No buildings found. Create a building to get started." />
               <p className="text-sm text-slate-700">

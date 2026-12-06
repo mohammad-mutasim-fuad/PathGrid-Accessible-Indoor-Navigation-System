@@ -5,6 +5,7 @@ import { useAdminAuth } from './AdminAuthContext';
 import {
   getDemoAdminRepository, liveAdminRepository, resolveBuildingId, withTimeout,
 } from '../../services/adminService';
+import { canEditItem, creatorEditors, isSuperAdmin } from '../../services/adminRoles';
 
 const AdminDataContext = createContext(null);
 
@@ -19,13 +20,17 @@ export const ADMIN_LOAD_TIMEOUT_MS = 20000;
  * Every load ends in exactly one of: 'ready', 'empty' or 'error'.
  */
 export function AdminDataProvider({ children }) {
-  const { isDemo } = useAdminAuth();
+  const { isDemo, profile } = useAdminAuth();
+  // Editors work on the buildings that list them; super admins on all.
+  const profileKey = `${profile?.uid ?? ''}:${profile?.role ?? ''}`;
+  const profileRef = useRef(profile);
+  profileRef.current = profile;
   const repository = useMemo(
     () => (isDemo ? getDemoAdminRepository() : liveAdminRepository),
     [isDemo],
   );
 
-  const [buildings, setBuildings] = useState([]);
+  const [allBuildings, setAllBuildings] = useState([]);
   const [requestedBuildingId, setRequestedBuildingId] = useState(null);
   const [buildingId, setBuildingId] = useState(null);
   const [data, setData] = useState({ building: null, floors: [] });
@@ -59,9 +64,10 @@ export function AdminDataProvider({ children }) {
         'Loading the building list timed out.',
       );
       if (cancelled) return;
-      setBuildings(list);
+      setAllBuildings(list);
+      const editable = list.filter((b) => canEditItem(profileRef.current, b));
 
-      const selectedId = resolveBuildingId(list, requestedBuildingId);
+      const selectedId = resolveBuildingId(editable, requestedBuildingId);
       if (!selectedId) {
         setBuildingId(null);
         setData({ building: null, floors: [] });
@@ -85,7 +91,9 @@ export function AdminDataProvider({ children }) {
     });
 
     return () => { cancelled = true; };
-  }, [repository, requestedBuildingId, reloadKey]);
+  }, [repository, requestedBuildingId, reloadKey, profileKey]);
+
+  const buildings = useMemo(() => allBuildings.filter((b) => canEditItem(profile, b)), [allBuildings, profile]);
 
   /** Re-reads the current building after a write, without a loading flash. */
   const refresh = useCallback(async () => {
@@ -161,7 +169,11 @@ export function AdminDataProvider({ children }) {
 
   /* Campuses (step 6): pages load what they need; nothing here is cached. */
   const listCampuses = useCallback(() => repository.listCampuses(), [repository]);
-  const saveCampus = useCallback((campus) => repository.saveCampus(campus), [repository]);
+  /** Saves a campus; a new campus made by an editor lists them as its editor. */
+  const saveCampus = useCallback((campus) => {
+    const editors = campus.editors ?? creatorEditors(profileRef.current);
+    return repository.saveCampus(editors.length > 0 ? { ...campus, editors } : campus);
+  }, [repository]);
   const deleteCampus = useCallback((campusId) => repository.deleteCampus(campusId), [repository]);
   const saveSitePlan = useCallback((campusId, plan) => repository.saveSitePlan(campusId, plan), [repository]);
   const removeSitePlan = useCallback((campusId) => repository.removeSitePlan(campusId), [repository]);
@@ -201,7 +213,7 @@ export function AdminDataProvider({ children }) {
 
   /** Creates a building with empty floors and switches to it. Resolves to { building_id, floors }. */
   const createBuilding = useCallback(async (input) => {
-    const result = await repository.createBuilding(input);
+    const result = await repository.createBuilding({ ...input, editors: creatorEditors(profileRef.current) });
     reloadQuietly(result.building_id);
     return result;
   }, [repository, reloadQuietly]);
@@ -219,8 +231,26 @@ export function AdminDataProvider({ children }) {
     return result;
   }, [repository, reloadQuietly, buildingId]);
 
+  /* Admins, roles and activity (super admins; the rules refuse anyone else). */
+  const listAdmins = useCallback(() => repository.listAdmins(), [repository]);
+  const listInvites = useCallback(() => repository.listInvites(), [repository]);
+  const addAdmin = useCallback((input) => repository.addAdmin(input, profileRef.current), [repository]);
+  const updateAdminRole = useCallback((admin, role) => repository.updateAdminRole(admin, role), [repository]);
+  const removeAdmin = useCallback((admin) => repository.removeAdmin(admin), [repository]);
+  const cancelInvite = useCallback((email) => repository.cancelInvite(email), [repository]);
+  const listActivity = useCallback(() => repository.listActivity(), [repository]);
+  const setBuildingEditors = useCallback(async (id, editors) => {
+    await repository.setBuildingEditors(id, editors);
+    reloadQuietly();
+  }, [repository, reloadQuietly]);
+  const setCampusEditors = useCallback((id, editors) => repository.setCampusEditors(id, editors), [repository]);
+
   const value = useMemo(() => ({
     mode: repository.mode,
+    profile,
+    isSuper: isSuperAdmin(profile),
+    canEdit: (item) => canEditItem(profile, item),
+    allBuildings,
     buildings,
     buildingId,
     selectBuilding: setRequestedBuildingId,
@@ -237,6 +267,15 @@ export function AdminDataProvider({ children }) {
     createBuilding,
     updateBuildingDetails,
     deleteBuilding,
+    listAdmins,
+    listInvites,
+    addAdmin,
+    updateAdminRole,
+    removeAdmin,
+    cancelInvite,
+    listActivity,
+    setBuildingEditors,
+    setCampusEditors,
     addFloor,
     deleteFloor,
     getFloorPlan,
@@ -252,9 +291,11 @@ export function AdminDataProvider({ children }) {
     removeSitePlan,
     saveSiteScale,
   }), [
-    repository.mode, buildings, buildingId, data, status, error, refresh, retry,
+    repository.mode, profile, allBuildings, buildings, buildingId, data, status, error, refresh, retry,
     setElevatorOutOfService, setEdgeOutOfService, saveFloorTopology, seedSampleData, addFloor, deleteFloor,
     createBuilding, updateBuildingDetails, deleteBuilding,
+    listAdmins, listInvites, addAdmin, updateAdminRole, removeAdmin, cancelInvite, listActivity,
+    setBuildingEditors, setCampusEditors,
     getFloorPlan, uploadFloorPlan, removeFloorPlan, setBuildingScale, saveTransitionWeights,
     listCampuses, saveCampus, deleteCampus, loadBuilding, saveSitePlan, removeSitePlan, saveSiteScale,
   ]);

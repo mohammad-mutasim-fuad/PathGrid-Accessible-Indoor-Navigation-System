@@ -21,7 +21,7 @@ jest.mock('./AdminDataContext', () => ({ useAdminData: jest.fn() }));
 
 const renderWith = (data) => {
   useAdminData.mockReturnValue({
-    mode: 'live', seedSampleData: jest.fn(), ...data,
+    mode: 'live', seedSampleData: jest.fn(), isSuper: true, ...data,
   });
   return render(<MemoryRouter><Settings /></MemoryRouter>);
 };
@@ -89,4 +89,9 @@ describe('floor change cost', () => {
     renderWith({ building: { building_id: 'B' }, floors: [], saveTransitionWeights: jest.fn() });
     expect(screen.getByLabelText('Stairs, per floor (m)')).toHaveValue(15);
   });
+});
+
+test('editors do not get the sample data loader (it replaces a building)', () => {
+  renderWith({ building: null, floors: [], isSuper: false });
+  expect(screen.queryByRole('button', { name: 'Load sample building' })).not.toBeInTheDocument();
 });

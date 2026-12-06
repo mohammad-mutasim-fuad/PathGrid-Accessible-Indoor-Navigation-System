@@ -65,9 +65,10 @@ export const validateNewBuilding = (input, existing = []) => {
 /**
  * The documents of a new building (without timestamps): the building and
  * one empty floor per floor number. The lowest floor is the default floor.
+ * `editors` lists the admins (uids) allowed to edit it besides super admins.
  */
 export const newBuildingDocuments = ({
-  building_id: buildingId, building_name: name, floorCount, firstFloor = 1,
+  building_id: buildingId, building_name: name, floorCount, firstFloor = 1, editors = [],
 }) => {
   const numbers = newFloorNumbers(floorCount, firstFloor);
   return {
@@ -76,6 +77,8 @@ export const newBuildingDocuments = ({
       building_name: name.trim(),
       total_floors: numbers[numbers.length - 1],
       default_floor: numbers[0],
+      // Editors (admin uids) who may change it; super admins always can.
+      ...(editors.length > 0 ? { editors: [...new Set(editors)] } : {}),
     },
     floors: numbers.map((floorNumber) => ({
       building_id: buildingId,
