@@ -1,11 +1,15 @@
 import {
   useEffect, useId, useRef, useState,
 } from 'react';
-import { ArrowRight, Tags } from 'lucide-react';
+import { ArrowRight, FileText, Tags } from 'lucide-react';
 import { BUTTON, Card, INPUT } from './AdminUi';
 import {
   categoryLabel, getCategory, isPlace, needsName, nextUnnamedPlace, placesInReadingOrder, QUICK_CATEGORIES,
 } from '../../services/roomCategories';
+import { suggestLabels } from '../../services/planText';
+
+/** How far (map units) a plan label may be from a place to be suggested for it. */
+const SUGGESTION_DISTANCE = 400;
 
 const QUICK_TYPES = [
   ['room', 'Room'],
@@ -23,10 +27,11 @@ const chipClass = (active) => `rounded-full border px-3 py-1 text-xs font-medium
  * Labelling queue (roadmap step 4): walks the admin through every room,
  * restroom and entrance that still has an automatic name ("Room 3"), in
  * reading order. Type a name and press Enter to save it and move on; quick
- * buttons fix the type or set a category.
+ * buttons fix the type or set a category. Names printed on the floor's
+ * PDF that no place uses yet are offered as one-click suggestions.
  */
 export default function LabelQueuePanel({
-  nodes, selectedNode, onSelect, onUpdate, onTypeChange,
+  nodes, selectedNode, onSelect, onUpdate, onTypeChange, planLabels = [],
 }) {
   const nameId = useId();
   const nameRef = useRef(null);
@@ -71,6 +76,21 @@ export default function LabelQueuePanel({
 
   const named = places.length - unnamed.length;
   const quick = current ? QUICK_CATEGORIES[current.type] ?? [] : [];
+  const suggestions = current && current.type !== 'entrance'
+    ? suggestLabels(current, planLabels, nodes, { maxDistance: SUGGESTION_DISTANCE })
+    : [];
+
+  /** Applies a plan label: name, room number, old numbers, category and type. */
+  const applySuggestion = ({ parsed }) => {
+    if (parsed.type !== current.type && ['room', 'restroom'].includes(current.type)) onTypeChange(current, parsed.type);
+    onUpdate(current.id, {
+      name: parsed.name,
+      ...(parsed.room_number ? { room_number: parsed.room_number } : {}),
+      ...(parsed.category ? { category: parsed.category } : {}),
+      ...(parsed.keywords.length > 0 ? { keywords: parsed.keywords } : {}),
+    });
+    setName(parsed.name);
+  };
 
   return (
     <Card title="Label places" icon={Tags}>
@@ -125,6 +145,30 @@ export default function LabelQueuePanel({
               />
               <p className="mt-1 text-xs text-slate-500">Press Enter to save and go to the next place.</p>
             </div>
+
+            {suggestions.length > 0 && (
+              <div role="group" aria-label="Names from the plan">
+                <p className="mb-1 flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  <FileText aria-hidden="true" className="h-3.5 w-3.5" />
+                  From the plan
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {suggestions.map((suggestion) => (
+                    <button
+                      key={`${suggestion.parsed.name}|${suggestion.parsed.room_number}`}
+                      type="button"
+                      onClick={() => applySuggestion(suggestion)}
+                      className={chipClass(false)}
+                    >
+                      {suggestion.parsed.room_number && !suggestion.parsed.name.includes(suggestion.parsed.room_number)
+                        ? `${suggestion.parsed.name} · ${suggestion.parsed.room_number}`
+                        : suggestion.parsed.name}
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-1 text-xs text-slate-500">Nearest names printed on the plan that no place uses yet.</p>
+              </div>
+            )}
 
             <div role="group" aria-label="Place type">
               <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Type</p>

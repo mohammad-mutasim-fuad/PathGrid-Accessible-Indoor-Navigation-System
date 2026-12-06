@@ -12,6 +12,10 @@
  *                 at the point opposite the door, so routes go room -> door ->
  *                 corridor instead of through walls. Rooms joined by an inner
  *                 door are linked through that doorway.
+ *  - labels    -> plan labels that name a place (a room number, or a
+ *                 restroom) but match no detected room become places at
+ *                 the label, linked to the nearest walkway (wayfinding maps
+ *                 print names inside rooms the scan merged or missed)
  *  - entrances -> entrance nodes at openings in the outer wall, linked to
  *                 the walkway (or the room they open into)
  *
@@ -21,7 +25,7 @@
  */
 import { createNode, defaultEdgeProps, nextNodeId } from './topologyEditor';
 import { computeEdgeWeight } from './distance';
-import { matchLabelsToRooms } from './planText';
+import { assignLabels, isPlaceLabel, nodeHasLabel } from './planText';
 
 const MAPPED_TYPES = new Set(['room', 'restroom', 'entrance', 'stairs', 'elevator', 'ramp']);
 
@@ -106,7 +110,7 @@ export const buildScanDraft = ({
   const removeEdges = [];
   const edgeKeys = new Set(base.edges.map((edge) => edgeKey(edge.source, edge.target)));
   const summary = {
-    walkwayPoints: 0, rooms: 0, namedRooms: 0, skippedRooms: 0, unconnectedRooms: 0, guessedDoors: 0, entrances: 0,
+    walkwayPoints: 0, rooms: 0, namedRooms: 0, labelPlaces: 0, skippedRooms: 0, unconnectedRooms: 0, guessedDoors: 0, entrances: 0,
   };
   const snapLimit = Number.isFinite(snapDistance) && snapDistance > 0
     ? snapDistance
@@ -152,7 +156,7 @@ export const buildScanDraft = ({
   }
 
   /** Attaches `point` to the nearest walkway, splitting a segment if needed. */
-  const snapToWalkway = (point) => {
+  const snapToWalkway = (point, limit = snapLimit) => {
     let best = null;
     segments.forEach((segment) => {
       const a = byId.get(segment.source);
@@ -165,7 +169,7 @@ export const buildScanDraft = ({
         };
       }
     });
-    if (!best || best.p.distance > snapLimit) return null;
+    if (!best || best.p.distance > limit) return null;
     // Reuse an existing point only when it is visually aligned with the door.
     const tolerance = Math.max(2, alignTolerance);
 
@@ -175,7 +179,7 @@ export const buildScanDraft = ({
     const beyond = best.p.t > 1 ? best.b : (best.p.t < 0 ? best.a : null);
     const isDeadEnd = beyond
       && segments.filter((s) => s.source === beyond.id || s.target === beyond.id).length === 1;
-    if (isDeadEnd && best.p.lineDistance <= snapLimit && distance(best.p.line, beyond) > tolerance) {
+    if (isDeadEnd && best.p.lineDistance <= limit && distance(best.p.line, beyond) > tolerance) {
       const extension = addNode('corridor', best.p.line.x, best.p.line.y, 'Walkway point');
       addEdge(beyond, extension);
       segments.push({ source: beyond.id, target: extension.id, base: false });
@@ -239,11 +243,13 @@ export const buildScanDraft = ({
 
   // 2. Rooms, their doorways and inner doors.
   const roomNodes = [];
+  let labelsLeft = [];
   if (want.rooms) {
     const rooms = scan.rooms ?? [];
     const mapped = base.nodes.filter((node) => MAPPED_TYPES.has(node.type));
     // Labels printed just beside a room (callouts) still count for it.
-    const labels = matchLabelsToRooms(rooms, textLabels, { margin: (scan.stats?.doorGap ?? 20) * 3 });
+    const { byRoom: labels, unused: unusedLabels } = assignLabels(rooms, textLabels, { margin: (scan.stats?.doorGap ?? 20) * 3 });
+    labelsLeft = unusedLabels;
     let counter = 0;
     readingOrder(rooms).forEach(({ room, index }) => {
       if (mapped.some((node) => insideBox(node, room.bbox))) {
@@ -294,6 +300,26 @@ export const buildScanDraft = ({
         connected = true;
       }
       if (!connected) summary.unconnectedRooms += 1;
+    });
+  }
+
+  // 2b. Place labels no detected room took: a place at the label.
+  if (want.rooms) {
+    const placed = [...base.nodes, ...nodes];
+    labelsLeft.filter(({ parsed }) => isPlaceLabel(parsed)).forEach(({ label, parsed }) => {
+      if (placed.some((node) => nodeHasLabel(node, parsed))) return;
+      // A place already mapped right there (e.g. by hand) is probably this one.
+      if (base.nodes.some((node) => MAPPED_TYPES.has(node.type) && distance(node, label) <= snapLimit)) return;
+      const node = addNode(parsed.type, label.x, label.y, parsed.name);
+      if (parsed.room_number) node.room_number = parsed.room_number;
+      if (parsed.category) node.category = parsed.category;
+      if (parsed.keywords.length > 0) node.keywords = parsed.keywords;
+      placed.push(node);
+      summary.labelPlaces += 1;
+      // Labels sit inside the room, a little further from the corridor than a door.
+      const target = snapToWalkway(node, snapLimit * 2);
+      if (target) addEdge(node, target);
+      else summary.unconnectedRooms += 1;
     });
   }
 

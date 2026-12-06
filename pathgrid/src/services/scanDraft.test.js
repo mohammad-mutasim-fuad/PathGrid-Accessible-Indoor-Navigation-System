@@ -252,3 +252,51 @@ describe('rooms whose door is not visible on the plan', () => {
     expect(draft.summary).toMatchObject({ guessedDoors: 0, unconnectedRooms: 1 });
   });
 });
+
+describe('place labels that no detected room took', () => {
+  const scan = {
+    walkways,
+    rooms: [room(200, 40, { x: 100, y: 0, width: 200, height: 80 }, [{ x: 200, y: 82, to: 'corridor' }])],
+    entrances: [],
+    stats: { corridorHalfWidth: 20, doorGap: 20 },
+  };
+  const textLabels = [
+    { x: 210, y: 40, lines: ['Office', 'A-101'] },
+    { x: 700, y: 30, lines: ['Dining', 'A-055'] }, // in an area the scan did not see as a room
+    { x: 850, y: 170, lines: ['Women’s', 'Restroom'] },
+    { x: 500, y: 160, lines: ['To Quad'] }, // a note, not a place
+  ];
+
+  test('become places at the label, linked to the nearest walkway', () => {
+    const draft = buildScanDraft({
+      scan, floorNumber: 1, unitsPerMeter: 10, textLabels,
+    });
+    const dining = draft.nodes.find((n) => n.name === 'Dining');
+    expect(dining).toMatchObject({
+      type: 'room', x: 700, y: 30, room_number: 'A-055', category: 'food',
+    });
+    expect(draft.nodes.find((n) => n.name === 'Women’s Restroom')).toMatchObject({ type: 'restroom', category: 'restroom_women' });
+    expect(draft.nodes.some((n) => n.name === 'To Quad')).toBe(false);
+    const linked = draft.edges.filter((e) => e.source === dining.id || e.target === dining.id);
+    expect(linked).toHaveLength(1);
+    const target = draft.nodes.find((n) => n.id === (linked[0].source === dining.id ? linked[0].target : linked[0].source));
+    expect(target).toMatchObject({ type: 'corridor', x: 700, y: 100 });
+    expect(draft.summary).toMatchObject({ namedRooms: 1, labelPlaces: 2, unconnectedRooms: 0 });
+  });
+
+  test('are not added twice when the floor already has them, or a place is mapped right there', () => {
+    const base = {
+      nodes: [
+        node('C1', 0, 100), node('C2', 1000, 100),
+        { ...node('R9', 700, 40, 'room'), name: 'Dining', room_number: 'A-055' },
+        { ...node('R8', 840, 160, 'room'), name: 'Room 8' },
+      ],
+      edges: [{ source: 'C1', target: 'C2', weight: 100 }],
+    };
+    const draft = buildScanDraft({
+      scan: { ...scan, walkways: { nodes: [], edges: [] } }, floorNumber: 1, base, textLabels,
+    });
+    expect(draft.nodes.some((n) => n.name === 'Dining' || n.name === 'Women’s Restroom')).toBe(false);
+    expect(draft.summary.labelPlaces).toBe(0);
+  });
+});

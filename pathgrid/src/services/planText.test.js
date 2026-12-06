@@ -1,11 +1,15 @@
 import {
+  assignLabels,
   cleanText,
   groupTextItems,
   guessCategory,
+  isPlaceLabel,
   isRoomNumber,
   matchLabelsToRooms,
   MAX_TEXT_LABELS,
+  nodeHasLabel,
   parseLabel,
+  suggestLabels,
   toStoredLabels,
 } from './planText';
 
@@ -22,8 +26,9 @@ describe('cleanText and room numbers', () => {
   });
 
   test('recognises room numbers but not map markers', () => {
-    ['301', 'A-050', 'B-12', 'A-470C', 'E-011B', '2.14', 'MB201'].forEach((text) => expect(isRoomNumber(text)).toBe(true));
-    ['1', '2', 'Dining', 'A-', 'Room 3', '12345'].forEach((text) => expect(isRoomNumber(text)).toBe(false));
+    ['301', 'A-050', 'B-12', 'A-470C', 'E-011B', '2.14', 'MB201', '1204'].forEach((text) => expect(isRoomNumber(text)).toBe(true));
+    // Numbered map markers ("10") are not room numbers; bare numbers need three digits.
+    ['1', '2', '10', '13', 'Dining', 'A-', 'Room 3', '12345'].forEach((text) => expect(isRoomNumber(text)).toBe(false));
   });
 });
 
@@ -128,5 +133,49 @@ describe('matchLabelsToRooms', () => {
     expect(matchLabelsToRooms(rooms, labels)[2]).toBeNull();
     expect(matchLabelsToRooms(rooms, labels, { margin: 30 })[2]).toMatchObject({ name: 'Seminar', room_number: 'A-320' });
     expect(matchLabelsToRooms(rooms, labels, { margin: 10 })[2]).toBeNull();
+  });
+});
+
+describe('labels the rooms did not take', () => {
+  const rooms = [{ x: 100, y: 100, bbox: { x: 50, y: 50, width: 100, height: 100 } }];
+
+  test('assignLabels reports which labels were left over', () => {
+    const result = assignLabels(rooms, [
+      { x: 90, y: 90, lines: ['Office', 'A-101'] },
+      { x: 600, y: 90, lines: ['Dining', 'A-055'] },
+      { x: 95, y: 95, lines: ['12'] }, // a numbered marker inside the room
+    ]);
+    expect(result.byRoom[0]).toMatchObject({ name: 'Office', room_number: 'A-101' });
+    expect(result.unused.map((u) => u.parsed.name)).toEqual(['Dining']);
+  });
+
+  test('isPlaceLabel: a room number or a restroom, not notes and titles', () => {
+    expect(isPlaceLabel(parseLabel(['Dining', 'A-055']))).toBe(true);
+    expect(isPlaceLabel(parseLabel(['Women’s', 'Restroom']))).toBe(true);
+    ['To Quad', 'Group Seating 6 seats, no booking required', 'Main College Building'].forEach((text) => {
+      expect(isPlaceLabel(parseLabel([text]))).toBe(false);
+    });
+  });
+
+  test('nodeHasLabel compares name and number, ignoring case', () => {
+    const parsed = parseLabel(['Dining', 'A-055']);
+    expect(nodeHasLabel({ name: 'dining', room_number: 'a-055' }, parsed)).toBe(true);
+    expect(nodeHasLabel({ name: 'Dining' }, parsed)).toBe(true);
+    expect(nodeHasLabel({ name: 'Dining', room_number: 'A-056' }, parsed)).toBe(false);
+  });
+
+  test('suggestLabels: nearest unused place labels within reach', () => {
+    const labels = [
+      { x: 120, y: 100, lines: ['Seminar', 'A-320'] },
+      { x: 300, y: 100, lines: ['History', 'A-360'] },
+      { x: 110, y: 100, lines: ['To Quad'] },
+      { x: 900, y: 900, lines: ['Far Away', 'A-999'] },
+      { x: 105, y: 100, lines: ['Taken', 'A-301'] },
+    ];
+    const nodes = [{ id: 'R1', name: 'Taken', room_number: 'A-301' }];
+    const result = suggestLabels({ x: 100, y: 100 }, labels, nodes, { maxDistance: 400 });
+    expect(result.map((r) => r.parsed.name)).toEqual(['Seminar', 'History']);
+    expect(suggestLabels({ x: 100, y: 100 }, labels, nodes, { maxDistance: 400, limit: 1 })).toHaveLength(1);
+    expect(suggestLabels({ x: 0, y: 0 }, undefined)).toEqual([]);
   });
 });
