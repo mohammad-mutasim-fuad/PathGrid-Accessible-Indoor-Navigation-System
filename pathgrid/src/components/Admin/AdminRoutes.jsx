@@ -8,6 +8,7 @@ import Editor from './Editor';
 import Settings from './Settings';
 import QrCodes from './QrCodes';
 import Campus from './Campus';
+import Buildings from './Buildings';
 import SiteEditor from './SiteEditor';
 
 /**
@@ -29,6 +30,7 @@ export default function AdminRoutes() {
           )}
         >
           <Route path="dashboard" element={<Dashboard />} />
+          <Route path="buildings" element={<Buildings />} />
           <Route path="editor" element={<Editor />} />
           <Route path="campus" element={<Campus />} />
           <Route path="campus/site" element={<SiteEditor />} />

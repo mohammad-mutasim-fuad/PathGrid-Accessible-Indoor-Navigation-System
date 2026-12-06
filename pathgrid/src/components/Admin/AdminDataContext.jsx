@@ -192,6 +192,33 @@ export function AdminDataProvider({ children }) {
     return result;
   }, [repository]);
 
+  /** Reloads the building list and the selected building without a loading screen. */
+  const reloadQuietly = useCallback((selectId) => {
+    if (selectId !== undefined) setRequestedBuildingId(selectId);
+    silentReloadRef.current = true;
+    setReloadKey((key) => key + 1);
+  }, []);
+
+  /** Creates a building with empty floors and switches to it. Resolves to { building_id, floors }. */
+  const createBuilding = useCallback(async (input) => {
+    const result = await repository.createBuilding(input);
+    reloadQuietly(result.building_id);
+    return result;
+  }, [repository, reloadQuietly]);
+
+  /** Renames a building / changes its default floor. */
+  const updateBuildingDetails = useCallback(async (id, changes) => {
+    await repository.updateBuildingDetails(id, changes);
+    reloadQuietly();
+  }, [repository, reloadQuietly]);
+
+  /** Deletes a building (floors, plans, campus links); selects another one if it was open. */
+  const deleteBuilding = useCallback(async (id) => {
+    const result = await repository.deleteBuilding(id);
+    reloadQuietly(id === buildingId ? null : undefined);
+    return result;
+  }, [repository, reloadQuietly, buildingId]);
+
   const value = useMemo(() => ({
     mode: repository.mode,
     buildings,
@@ -207,6 +234,9 @@ export function AdminDataProvider({ children }) {
     setEdgeOutOfService,
     saveFloorTopology,
     seedSampleData,
+    createBuilding,
+    updateBuildingDetails,
+    deleteBuilding,
     addFloor,
     deleteFloor,
     getFloorPlan,
@@ -224,6 +254,7 @@ export function AdminDataProvider({ children }) {
   }), [
     repository.mode, buildings, buildingId, data, status, error, refresh, retry,
     setElevatorOutOfService, setEdgeOutOfService, saveFloorTopology, seedSampleData, addFloor, deleteFloor,
+    createBuilding, updateBuildingDetails, deleteBuilding,
     getFloorPlan, uploadFloorPlan, removeFloorPlan, setBuildingScale, saveTransitionWeights,
     listCampuses, saveCampus, deleteCampus, loadBuilding, saveSitePlan, removeSitePlan, saveSiteScale,
   ]);

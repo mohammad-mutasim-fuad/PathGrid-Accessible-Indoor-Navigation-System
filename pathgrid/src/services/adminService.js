@@ -9,6 +9,8 @@
  */
 import {
   addFloor,
+  createBuilding,
+  deleteBuilding,
   deleteCampus,
   deleteFloor,
   getBuilding,
@@ -29,6 +31,7 @@ import {
   seedMockData,
   setEdgeOutOfService,
   setElevatorOutOfService,
+  updateBuildingDetails,
 } from './dbService';
 import { applyEdgeOutOfService, applyElevatorOutOfService, applyLinkedNodeUpdates } from './topologyEditor';
 import {
@@ -36,6 +39,9 @@ import {
 } from './graphBuilder';
 import { canvasSizeWithPlan, floorPlanPointer, SITE_PLANS_COLLECTION } from './floorPlanService';
 import { SITE_FIELDS, validateCampus } from './campusService';
+import {
+  newBuildingDocuments, removeBuildingFromCampus, validateBuildingDetails, validateNewBuilding,
+} from './buildingService';
 import {
   MAX_UNITS_PER_METER, MIN_UNITS_PER_METER, rescaleTopology,
 } from './distance';
@@ -109,6 +115,10 @@ export const liveAdminRepository = Object.freeze({
     saveFloorTopology(buildingId, floorNumber, topology, options),
   /** Writes the bundled sample building (ENG_MAIN, 3 floors) to Firestore. */
   seedSampleData: () => seedMockData(),
+  /* Building management */
+  createBuilding: (input) => createBuilding(input),
+  updateBuildingDetails: (buildingId, changes) => updateBuildingDetails(buildingId, changes),
+  deleteBuilding: (buildingId) => deleteBuilding(buildingId),
   /** Creates the next floor (empty graph) and updates total_floors. Resolves to its number. */
   addFloor: (buildingId) => addFloor(buildingId),
   /** Deletes a floor and updates total_floors / default_floor atomically. */
@@ -224,6 +234,43 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
         }];
       replaceFloors(buildingId, applyLinkedNodeUpdates(withCurrent, clone(updates)));
       touch(building);
+    },
+    /** Mirrors dbService.createBuilding in memory. */
+    createBuilding: async (input) => {
+      const errors = validateNewBuilding(input, store.buildings);
+      if (errors.length > 0) throw new Error(errors.join(' '));
+      const { building, floors } = newBuildingDocuments(input);
+      store.buildings.push(building);
+      store.floors.push(...floors);
+      touch(building);
+      return { building_id: building.building_id, floors: floors.map((floor) => floor.floor_number) };
+    },
+    /** Mirrors dbService.updateBuildingDetails in memory. */
+    updateBuildingDetails: async (buildingId, changes) => {
+      const building = findBuilding(buildingId);
+      const errors = validateBuildingDetails(changes, buildingFloors(buildingId).map((floor) => floor.floor_number));
+      if (errors.length > 0) throw new Error(errors.join(' '));
+      building.building_name = changes.building_name.trim();
+      if (Number.isInteger(changes.default_floor)) building.default_floor = changes.default_floor;
+      touch(building);
+    },
+    /** Mirrors dbService.deleteBuilding in memory. */
+    deleteBuilding: async (buildingId) => {
+      findBuilding(buildingId);
+      const floors = buildingFloors(buildingId);
+      floors.forEach((floor) => plans.delete(floorDocId(buildingId, floor.floor_number)));
+      store.floors = store.floors.filter((floor) => floor.building_id !== buildingId);
+      store.buildings = store.buildings.filter((b) => b.building_id !== buildingId);
+      const campuses = [];
+      store.campuses = store.campuses.map((campus) => {
+        if (!(campus.building_ids ?? []).includes(buildingId)) return campus;
+        const result = removeBuildingFromCampus(campus, buildingId);
+        campuses.push({
+          campus_id: campus.campus_id, removedConnections: result.removedConnections, removedDoors: result.removedDoors,
+        });
+        return { ...result.campus, isMapUpdated: true, last_updated_timestamp: new Date().toISOString() };
+      });
+      return { deletedFloors: floors.length, campuses };
     },
     /** Mirrors dbService.addFloor in memory. */
     addFloor: async (buildingId) => {
