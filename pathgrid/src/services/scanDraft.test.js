@@ -198,3 +198,57 @@ test('with scan stats, doors slightly past a dead end still extend it (alignment
   const draft = buildScanDraft({ scan, floorNumber: 1 });
   expect(draft.nodes.filter((n) => n.name === 'Walkway point').map((n) => n.x)).toEqual([0, 1000, 1040]);
 });
+
+test('rooms are named from the plan text: name, number, old number, category, restrooms', () => {
+  const scan = {
+    walkways,
+    rooms: [
+      room(200, 40, { x: 100, y: 0, width: 200, height: 80 }, [{ x: 200, y: 82, to: 'corridor' }]),
+      room(500, 40, { x: 400, y: 0, width: 200, height: 80 }, [{ x: 500, y: 82, to: 'corridor' }]),
+      room(800, 40, { x: 700, y: 0, width: 200, height: 80 }, [{ x: 800, y: 82, to: 'corridor' }]),
+    ],
+    entrances: [],
+    stats: { corridorHalfWidth: 20, doorGap: 20 },
+  };
+  const textLabels = [
+    { x: 210, y: 30, lines: ['C-008', 'Dining Services', 'A-040'] },
+    { x: 500, y: 45, lines: ['Women’s', 'Restroom'] },
+  ];
+  const draft = buildScanDraft({
+    scan, floorNumber: 1, unitsPerMeter: 10, textLabels,
+  });
+  const places = draft.nodes.filter((n) => n.type === 'room' || n.type === 'restroom');
+  expect(places.find((n) => n.x === 200)).toMatchObject({
+    type: 'room', name: 'Dining Services', room_number: 'A-040', category: 'food', keywords: ['C-008'],
+  });
+  expect(places.find((n) => n.x === 500)).toMatchObject({ type: 'restroom', name: 'Women’s Restroom', category: 'restroom_women' });
+  expect(places.find((n) => n.x === 500).room_number).toBeUndefined();
+  // Rooms without a label keep the numbered placeholder.
+  expect(places.find((n) => n.x === 800)).toMatchObject({ type: 'room', name: 'Room 1' });
+  expect(draft.summary).toMatchObject({ rooms: 3, namedRooms: 2, unconnectedRooms: 0 });
+});
+
+describe('rooms whose door is not visible on the plan', () => {
+  const scanWith = (bbox) => ({
+    walkways,
+    rooms: [room(bbox.x + bbox.width / 2, bbox.y + bbox.height / 2, bbox, [])],
+    entrances: [],
+    stats: { corridorHalfWidth: 20, doorGap: 20 },
+  });
+
+  test('a room beside a walkway gets a doorway on its nearest edge, reported as guessed', () => {
+    const draft = buildScanDraft({ scan: scanWith({ x: 100, y: 0, width: 200, height: 80 }), floorNumber: 1 });
+    const doorway = draft.nodes.find((n) => n.name === 'Doorway');
+    expect(doorway).toMatchObject({ x: 200, y: 80 });
+    const roomNode = draft.nodes.find((n) => n.type === 'room');
+    expect(draft.edges.some((e) => [e.source, e.target].includes(roomNode.id) && [e.source, e.target].includes(doorway.id))).toBe(true);
+    expect(draft.edges.filter((e) => e.source === doorway.id || e.target === doorway.id)).toHaveLength(2);
+    expect(draft.summary).toMatchObject({ guessedDoors: 1, unconnectedRooms: 0 });
+  });
+
+  test('a room far from every walkway is left unconnected, with no stray doorway', () => {
+    const draft = buildScanDraft({ scan: scanWith({ x: 100, y: 400, width: 200, height: 80 }), floorNumber: 1 });
+    expect(draft.nodes.some((n) => n.name === 'Doorway')).toBe(false);
+    expect(draft.summary).toMatchObject({ guessedDoors: 0, unconnectedRooms: 1 });
+  });
+});

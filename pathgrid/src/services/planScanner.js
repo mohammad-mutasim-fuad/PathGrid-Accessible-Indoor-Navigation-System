@@ -33,7 +33,17 @@ export const DEFAULT_SCAN_OPTIONS = Object.freeze({
   corridorAspect: 3,
   /** Wall darkness threshold 0-255, or null for automatic (Otsu). */
   threshold: null,
+  /**
+   * Also treat thin strokes at least this much darker than their
+   * surroundings as walls (grey walls on grey fills). 0 turns it off.
+   */
+  lineContrast: 28,
+  /** Ignore solid dark shapes wider than a doorway (labels, legends, banners). */
+  removeSolidFills: true,
 });
+
+/** Radius (scan pixels) of the closing used to find thin wall strokes. */
+const LINE_RADIUS = 3;
 
 const NEIGHBOURS = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
 
@@ -90,6 +100,50 @@ export const otsuThreshold = (gray) => {
     }
   }
   return best;
+};
+
+/**
+ * Square max (`max = true`) or min filter of radius `r` on a grayscale image,
+ * separable (rows then columns), O(w·h·r).
+ */
+export const rankFilter = (gray, w, h, r, max) => {
+  if (r < 1) return Uint8Array.from(gray);
+  const pick = max ? Math.max : Math.min;
+  const rows = new Uint8Array(w * h);
+  for (let y = 0; y < h; y += 1) {
+    const row = y * w;
+    for (let x = 0; x < w; x += 1) {
+      let value = gray[row + x];
+      const from = Math.max(0, x - r);
+      const to = Math.min(w - 1, x + r);
+      for (let k = from; k <= to; k += 1) value = pick(value, gray[row + k]);
+      rows[row + x] = value;
+    }
+  }
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y += 1) {
+    const from = Math.max(0, y - r);
+    const to = Math.min(h - 1, y + r);
+    for (let x = 0; x < w; x += 1) {
+      let value = rows[y * w + x];
+      for (let k = from; k <= to; k += 1) value = pick(value, rows[k * w + x]);
+      out[y * w + x] = value;
+    }
+  }
+  return out;
+};
+
+/**
+ * Black top-hat: how much darker each pixel is than a morphological closing
+ * of radius `r`. Thin dark lines (walls drawn as strokes) score high; flat
+ * areas, colour steps between fills and solid shapes wider than 2r (label
+ * boxes, legends, banners) score ~0.
+ */
+export const blackTopHat = (gray, w, h, r) => {
+  const closed = rankFilter(rankFilter(gray, w, h, r, true), w, h, r, false);
+  const out = new Uint8Array(w * h);
+  for (let i = 0; i < out.length; i += 1) out[i] = closed[i] - gray[i];
+  return out;
 };
 
 /**
@@ -188,6 +242,30 @@ export const removeSmallBlobs = (mask, w, h, maxSize) => {
   for (let i = 0; i < result.length; i += 1) {
     if (labels[i] !== -1 && small[labels[i]]) result[i] = 0;
   }
+  return result;
+};
+
+/**
+ * Removes solid parts of `mask` thicker than 2·radius (a morphological
+ * opening subtracted from the mask): filled label boxes and swatches go,
+ * strokes thinner than a doorway stay, including where they touch a box.
+ */
+export const removeSolidShapes = (mask, w, h, radius) => {
+  const empty = new Uint8Array(w * h);
+  for (let i = 0; i < empty.length; i += 1) empty[i] = mask[i] ? 0 : 1;
+  const depth = distanceTransform(empty, w, h);
+  const core = new Uint8Array(w * h);
+  let anyCore = false;
+  for (let i = 0; i < core.length; i += 1) {
+    if (mask[i] && depth[i] > radius) {
+      core[i] = 1;
+      anyCore = true;
+    }
+  }
+  if (!anyCore) return Uint8Array.from(mask);
+  const reach = distanceTransform(core, w, h);
+  const result = Uint8Array.from(mask);
+  for (let i = 0; i < result.length; i += 1) if (reach[i] <= radius + 1) result[i] = 0;
   return result;
 };
 
@@ -587,6 +665,35 @@ export const joinNearbyPieces = ({ nodes, edges }, maxDistance) => {
  */
 export const OUTSIDE = -2;
 
+/** Grey level from which a pixel counts as blank paper. */
+const PAPER_WHITE = 245;
+
+/**
+ * Wayfinding maps fill the building (grey, coloured rooms) and leave the
+ * outdoors as blank paper. When most enclosed area is filled, enclosed
+ * regions that are mostly (70%+) blank paper (lawns between paths,
+ * courtyards) are outside, not rooms. Plain line drawings, where rooms are
+ * blank paper too, are left alone.
+ *
+ * @returns {Set<number>} component ids that are outdoors
+ */
+export const findPaperRegions = (components, labels, gray, minArea) => {
+  const candidates = components.filter((c) => !c.touchesBorder && c.area >= minArea);
+  if (candidates.length < 2) return new Set();
+  const white = new Map(candidates.map((c) => [c.id, 0]));
+  for (let i = 0; i < labels.length; i += 1) {
+    if (gray[i] >= PAPER_WHITE && white.has(labels[i])) white.set(labels[i], white.get(labels[i]) + 1);
+  }
+  let filledArea = 0;
+  let totalArea = 0;
+  candidates.forEach((c) => {
+    totalArea += c.area;
+    if (white.get(c.id) / c.area < 0.5) filledArea += c.area;
+  });
+  if (filledArea < totalArea * 0.5) return new Set();
+  return new Set(candidates.filter((c) => white.get(c.id) / c.area >= 0.7).map((c) => c.id));
+};
+
 export const findDoors = (seeds, walls, w, h) => {
   const territory = Int32Array.from(seeds);
   const queue = new Int32Array(w * h);
@@ -693,7 +800,7 @@ export const findDoors = (seeds, walls, w, h) => {
 export const scanFloorPlan = (image, options = {}) => {
   const started = Date.now();
   const {
-    doorGap: doorGapPx, doorGapRatio, corridorAspect, threshold,
+    doorGap: doorGapPx, doorGapRatio, corridorAspect, threshold, lineContrast, removeSolidFills,
   } = { ...DEFAULT_SCAN_OPTIONS, ...options };
   if (!image?.data || !(image.width > 0) || !(image.height > 0)) throw new TypeError('A floor plan image is required.');
   const doorGap = doorGapRatio > 0 ? doorGapRatio * Math.max(image.width, image.height) : doorGapPx;
@@ -704,13 +811,26 @@ export const scanFloorPlan = (image, options = {}) => {
   const toPlan = (value) => Math.round(value * factor + factor / 2);
 
   const wallThreshold = Number.isFinite(threshold) ? threshold : otsuThreshold(gray);
+  const doorRadius = Math.max(1, doorGap / factor / 2);
   let walls = new Uint8Array(w * h);
   for (let i = 0; i < walls.length; i += 1) walls[i] = gray[i] <= wallThreshold ? 1 : 0;
+  // Solid dark shapes wider than a doorway (room-name callouts, legend
+  // swatches, title banners, shaded blocks, or a grey building fill that
+  // fell under the threshold) are not walls: remove them and a rim around
+  // them, keeping the thin lines that run up to them.
+  if (removeSolidFills) walls = removeSolidShapes(walls, w, h, doorRadius);
+  // Wayfinding-style plans draw walls as thin grey strokes on grey or
+  // coloured fills: also count pixels clearly darker than their
+  // surroundings. Added after the solid-shape pass, so strokes drawn on a
+  // removed fill come back.
+  if (lineContrast > 0) {
+    const hat = blackTopHat(gray, w, h, LINE_RADIUS);
+    for (let i = 0; i < walls.length; i += 1) if (hat[i] >= lineContrast) walls[i] = 1;
+  }
   const longSide = Math.max(w, h);
   walls = removeSmallBlobs(walls, w, h, Math.max(4, Math.round(longSide * 0.03)));
 
   const wallDistance = distanceTransform(walls, w, h);
-  const doorRadius = Math.max(1, doorGap / factor / 2);
   const open = new Uint8Array(w * h);
   for (let i = 0; i < open.length; i += 1) open[i] = wallDistance[i] > doorRadius ? 1 : 0;
 
@@ -719,8 +839,9 @@ export const scanFloorPlan = (image, options = {}) => {
   const corridorIds = new Set();
   const rooms = [];
   const keptIds = new Set();
+  const outdoorIds = findPaperRegions(components, labels, gray, minArea);
   components.forEach((component) => {
-    if (component.touchesBorder || component.area < minArea) return;
+    if (component.touchesBorder || component.area < minArea || outdoorIds.has(component.id)) return;
     keptIds.add(component.id);
     // Pole of inaccessibility: the pixel farthest from any wall (always inside).
     let maxDistance = 0;
@@ -807,7 +928,7 @@ export const scanFloorPlan = (image, options = {}) => {
   const joined = joinNearbyPieces(merged, doorRadius * 2 + meanHalfWidth * 2 + 2);
 
   // Doors: where each room meets a corridor, another room or the outside.
-  const outsideIds = new Set(components.filter((c) => c.touchesBorder).map((c) => c.id));
+  const outsideIds = new Set(components.filter((c) => c.touchesBorder || outdoorIds.has(c.id)).map((c) => c.id));
   const seeds = new Int32Array(w * h).fill(-1);
   for (let i = 0; i < labels.length; i += 1) {
     if (labels[i] === -1) continue; // eslint-disable-line no-continue

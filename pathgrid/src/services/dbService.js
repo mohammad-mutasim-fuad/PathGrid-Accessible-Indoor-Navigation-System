@@ -27,7 +27,8 @@ import {
   buildBuildingGraph, floorDocId, getNextFloorNumber, planFloorDeletion, validateTopology, validateTransitionWeights,
 } from './graphBuilder';
 import {
-  canvasSizeWithPlan, FLOOR_PLANS_COLLECTION, floorPlanPointer, MAX_PLAN_DATA_CHARS, SITE_PLANS_COLLECTION, STORED_PLAN_TYPES,
+  canvasSizeWithPlan, FLOOR_PLANS_COLLECTION, floorPlanPointer, MAX_PLAN_DATA_CHARS, planLabelFields,
+  SITE_PLANS_COLLECTION, STORED_PLAN_TYPES,
 } from './floorPlanService';
 import {
   MAX_UNITS_PER_METER, MIN_UNITS_PER_METER, rescaleTopology,
@@ -246,6 +247,7 @@ export const saveSitePlan = async (campusId, plan) => {
       width: plan.width,
       height: plan.height,
       updated_at: updatedAt,
+      ...planLabelFields(plan),
     });
     const changes = {
       site_plan_image_url: pointer,
@@ -709,6 +711,7 @@ export const saveFloorPlan = async (buildingId, floorNumber, plan) => {
       width: plan.width,
       height: plan.height,
       updated_at: updatedAt,
+      ...planLabelFields(plan),
     });
     transaction.update(floorRef(firestore, buildingId, floorNumber), { floor_plan_image_url: pointer });
     transaction.update(bRef, { ...canvas, ...mapUpdatedFields() });

@@ -15,6 +15,7 @@
  * width/height, and nodes placed on it use the same units.
  */
 import { getCanvasSize } from './routeUtils';
+import { MAX_LABEL_LINE, MAX_TEXT_LABELS } from './planText';
 
 export const FLOOR_PLANS_COLLECTION = 'floor_plans';
 /** Campus site plans (step 6b), one per campus: site_plans/{campus_id}. */
@@ -23,7 +24,11 @@ const PLAN_COLLECTIONS = [FLOOR_PLANS_COLLECTION, SITE_PLANS_COLLECTION];
 
 export const ACCEPTED_PLAN_TYPES = Object.freeze(['image/png', 'image/jpeg', 'image/webp']);
 export const ACCEPTED_PLAN_EXTENSIONS = '.png,.jpg,.jpeg,.webp';
+/** File picker filter when PDF import is offered (see pdfPlanImport.js). */
+export const ACCEPTED_PLAN_EXTENSIONS_WITH_PDF = `${ACCEPTED_PLAN_EXTENSIONS},.pdf`;
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+/** PDFs are rendered in the browser and never uploaded, so they may be larger. */
+export const MAX_PDF_BYTES = 150 * 1024 * 1024;
 /** Longest side of a stored plan, in pixels (= map units). */
 export const MAX_PLAN_DIMENSION = 2400;
 export const MIN_PLAN_DIMENSION = 200;
@@ -32,6 +37,8 @@ export const MIN_PLAN_DIMENSION = 200;
  * 1 MiB; this leaves room for the other fields.
  */
 export const MAX_PLAN_DATA_CHARS = 900000;
+/** JSON budget for room labels stored next to the image (text_labels). */
+export const MAX_LABEL_CHARS = 60000;
 export const STORED_PLAN_TYPES = Object.freeze(['image/webp', 'image/jpeg', 'image/png']);
 
 /* ------------------------------------------------------------------------- */
@@ -61,11 +68,53 @@ export const planToDataUrl = (plan) => (plan?.data && plan?.mime_type ? `data:${
 /* Validation & sizing                                                        */
 /* ------------------------------------------------------------------------- */
 
+/** True for PDF files (by type, or by extension when the browser gives no type). */
+export const isPdfFile = (file) => file?.type === 'application/pdf'
+  || (!file?.type && /\.pdf$/i.test(file?.name ?? ''));
+
+/** '' when the PDF can be imported, otherwise a user-facing reason. */
+export const validatePdfFile = (file) => {
+  if (!isPdfFile(file)) return 'Choose a PDF file.';
+  if (file.size === 0) return 'This file is empty.';
+  if (file.size > MAX_PDF_BYTES) return 'This PDF is larger than 150 MB. Save the floor pages as a separate PDF first.';
+  return '';
+};
+
+/**
+ * Room labels that may be stored with a plan: well-formed entries only,
+ * trimmed to MAX_TEXT_LABELS and MAX_LABEL_CHARS of JSON.
+ * @returns {{ x: number, y: number, lines: string[] }[]}
+ */
+export const sanitizeTextLabels = (labels) => {
+  const result = [];
+  let size = 2;
+  (Array.isArray(labels) ? labels : []).some((label) => {
+    if (result.length >= MAX_TEXT_LABELS) return true;
+    const lines = Array.isArray(label?.lines)
+      ? label.lines.filter((line) => typeof line === 'string' && line.trim()).slice(0, 8).map((line) => line.slice(0, MAX_LABEL_LINE))
+      : [];
+    if (!Number.isFinite(label?.x) || !Number.isFinite(label?.y) || lines.length === 0) return false;
+    const entry = { x: Math.round(label.x), y: Math.round(label.y), lines };
+    const entrySize = JSON.stringify(entry).length + 1;
+    if (size + entrySize > MAX_LABEL_CHARS) return true;
+    size += entrySize;
+    result.push(entry);
+    return false;
+  });
+  return result;
+};
+
+/** `{ text_labels }` to store with a plan document, or {} when it has none. */
+export const planLabelFields = (plan) => {
+  const labels = sanitizeTextLabels(plan?.text_labels);
+  return labels.length > 0 ? { text_labels: labels } : {};
+};
+
 /** '' when the file can be used as a floor plan, otherwise a user-facing reason. */
 export const validatePlanFile = (file) => {
   if (!file) return 'Choose an image file.';
   if (!ACCEPTED_PLAN_TYPES.includes(file.type)) {
-    return 'Floor plans must be PNG, JPEG or WebP images. Export PDF or CAD drawings as PNG first.';
+    return 'Floor plans must be PNG, JPEG or WebP images, or PDF files. Export CAD drawings as PDF or PNG first.';
   }
   if (file.size > MAX_UPLOAD_BYTES) return 'This image is larger than 25 MB. Export it at a lower resolution.';
   if (file.size === 0) return 'This file is empty.';
@@ -161,9 +210,7 @@ const defaultDeps = {
 export const prepareFloorPlan = async (file, deps = {}) => {
   const error = validatePlanFile(file);
   if (error) throw new Error(error);
-  const {
-    decodeImage: decode, createCanvas, canvasToBlob: toBlob, blobToBase64: toBase64,
-  } = { ...defaultDeps, ...deps };
+  const { decodeImage: decode } = { ...defaultDeps, ...deps };
 
   let decoded;
   try {
@@ -173,48 +220,65 @@ export const prepareFloorPlan = async (file, deps = {}) => {
       ? cause.message
       : 'This image could not be opened. It may be corrupt or in an unsupported format.');
   }
-
   try {
-    if (Math.max(decoded.width, decoded.height) < MIN_PLAN_DIMENSION) {
-      throw new Error(`This image is too small (${decoded.width} × ${decoded.height} px). Use at least ${MIN_PLAN_DIMENSION} px on the longest side.`);
-    }
-
-    let outputType = 'image/webp';
-    // eslint-disable-next-line no-restricted-syntax
-    for (const attempt of ENCODING_ATTEMPTS) {
-      const size = fitWithin(decoded.width, decoded.height, attempt.maxDimension);
-      const canvas = createCanvas();
-      canvas.width = size.width;
-      canvas.height = size.height;
-      const context = canvas.getContext('2d');
-      if (!context) throw new Error('This browser cannot process images.');
-      context.fillStyle = '#ffffff';
-      context.fillRect(0, 0, size.width, size.height);
-      context.drawImage(decoded.source, 0, 0, size.width, size.height);
-
-      // eslint-disable-next-line no-await-in-loop
-      let blob = await toBlob(canvas, outputType, attempt.quality);
-      // Browsers without a WebP encoder silently return PNG: switch to JPEG.
-      if (blob && outputType === 'image/webp' && blob.type !== 'image/webp') {
-        outputType = 'image/jpeg';
-        // eslint-disable-next-line no-await-in-loop
-        blob = await toBlob(canvas, outputType, attempt.quality);
-      }
-      if (blob) {
-        // eslint-disable-next-line no-await-in-loop
-        const data = await toBase64(blob);
-        if (data.length <= MAX_PLAN_DATA_CHARS) {
-          return {
-            mime_type: STORED_PLAN_TYPES.includes(blob.type) ? blob.type : outputType,
-            data,
-            width: size.width,
-            height: size.height,
-          };
-        }
-      }
-    }
-    throw new Error('This floor plan is too detailed to store even after compression. Crop it or export it at a lower resolution.');
+    return await encodeFloorPlan(decoded, deps);
   } finally {
     decoded.release();
   }
 };
+
+/**
+ * Same as prepareFloorPlan for an already drawn canvas (an imported PDF
+ * page): { mime_type, data, width, height }.
+ */
+export const prepareFloorPlanFromCanvas = (canvas, deps = {}) => encodeFloorPlan(
+  { source: canvas, width: canvas.width, height: canvas.height },
+  deps,
+);
+
+/**
+ * Encodes a decoded image ({ source, width, height }) as a storable plan,
+ * stepping down quality and resolution until it fits a Firestore document.
+ */
+export async function encodeFloorPlan(decoded, deps = {}) {
+  const { createCanvas, canvasToBlob: toBlob, blobToBase64: toBase64 } = { ...defaultDeps, ...deps };
+  if (Math.max(decoded.width, decoded.height) < MIN_PLAN_DIMENSION) {
+    throw new Error(`This image is too small (${decoded.width} × ${decoded.height} px). Use at least ${MIN_PLAN_DIMENSION} px on the longest side.`);
+  }
+
+  let outputType = 'image/webp';
+  // eslint-disable-next-line no-restricted-syntax
+  for (const attempt of ENCODING_ATTEMPTS) {
+    const size = fitWithin(decoded.width, decoded.height, attempt.maxDimension);
+    const canvas = createCanvas();
+    canvas.width = size.width;
+    canvas.height = size.height;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('This browser cannot process images.');
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, size.width, size.height);
+    context.drawImage(decoded.source, 0, 0, size.width, size.height);
+
+    // eslint-disable-next-line no-await-in-loop
+    let blob = await toBlob(canvas, outputType, attempt.quality);
+    // Browsers without a WebP encoder silently return PNG: switch to JPEG.
+    if (blob && outputType === 'image/webp' && blob.type !== 'image/webp') {
+      outputType = 'image/jpeg';
+      // eslint-disable-next-line no-await-in-loop
+      blob = await toBlob(canvas, outputType, attempt.quality);
+    }
+    if (blob) {
+      // eslint-disable-next-line no-await-in-loop
+      const data = await toBase64(blob);
+      if (data.length <= MAX_PLAN_DATA_CHARS) {
+        return {
+          mime_type: STORED_PLAN_TYPES.includes(blob.type) ? blob.type : outputType,
+          data,
+          width: size.width,
+          height: size.height,
+        };
+      }
+    }
+  }
+  throw new Error('This floor plan is too detailed to store even after compression. Crop it or export it at a lower resolution.');
+}

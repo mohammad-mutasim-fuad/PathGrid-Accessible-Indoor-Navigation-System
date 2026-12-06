@@ -472,6 +472,15 @@ describe('Floor plan images (dbService.saveFloorPlan / removeFloorPlan)', () => 
     }
   });
 
+  test('a plan may carry room labels read from a PDF, within bounds', async () => {
+    const db = listedAdminDb();
+    const label = { x: 120, y: 80, lines: ['C-008', 'Dining Services', 'A-040'] };
+    await assertSucceeds(savePlanTransaction(db, { ...PLAN, text_labels: [label] }));
+    await assertFails(setDoc(doc(db, 'floor_plans/ENG_MAIN_FL01'), { ...PLAN, text_labels: 'Dining' }));
+    await assertFails(setDoc(doc(db, 'floor_plans/ENG_MAIN_FL01'), { ...PLAN, text_labels: Array(601).fill(label) }));
+    await assertSucceeds(setDoc(doc(db, 'floor_plans/ENG_MAIN_FL01'), { ...PLAN, text_labels: Array(600).fill(label) }));
+  });
+
   test('a plan must use its floor id and belong to an existing floor', async () => {
     const db = listedAdminDb();
     await assertFails(setDoc(doc(db, 'floor_plans/ENG_MAIN_FL02'), PLAN));
@@ -623,6 +632,13 @@ describe('Campus site map (step 6b)', () => {
     await assertSucceeds(savePlan(listedAdminDb()));
     await assertSucceeds(getDoc(doc(publicDb(), 'site_plans/MAIN_CAMPUS')));
     await assertSucceeds(deleteDoc(doc(claimAdminDb(), 'site_plans/MAIN_CAMPUS')));
+  });
+
+  test('site plans may carry bounded room labels', async () => {
+    await assertSucceeds(saveCampus(listedAdminDb()));
+    const label = { x: 10, y: 20, lines: ['Main College Building'] };
+    await assertSucceeds(savePlan(listedAdminDb(), { ...PLAN, text_labels: [label] }));
+    await assertFails(setDoc(doc(listedAdminDb(), 'site_plans/MAIN_CAMPUS'), { ...PLAN, text_labels: { a: 1 } }));
   });
 
   test('non-admins cannot store site plans; plans need their campus', async () => {

@@ -3,8 +3,11 @@
  * (roadmap steps 2 and 3), ready for the editor's `applyDraft` action:
  *
  *  - walkways  -> corridor nodes ("Walkway point") and corridor edges
- *  - rooms     -> a room node at each room's centre ("Room 1", "Room 2", ...
- *                 in reading order), a "Doorway" point in each door, and a
+ *  - rooms     -> a room node at each room's centre, named from the plan's
+ *                 text labels when there are any ("Dining Services", room
+ *                 number A-040, restrooms as restroom nodes; see planText.js),
+ *                 otherwise "Room 1", "Room 2", ... in reading order; a
+ *                 "Doorway" point in each door, and a
  *                 link from the doorway to the walkway. The walkway is split
  *                 at the point opposite the door, so routes go room -> door ->
  *                 corridor instead of through walls. Rooms joined by an inner
@@ -18,6 +21,7 @@
  */
 import { createNode, defaultEdgeProps, nextNodeId } from './topologyEditor';
 import { computeEdgeWeight } from './distance';
+import { matchLabelsToRooms } from './planText';
 
 const MAPPED_TYPES = new Set(['room', 'restroom', 'entrance', 'stairs', 'elevator', 'ramp']);
 
@@ -81,6 +85,7 @@ const insideBox = (node, box) => node.x >= box.x && node.x <= box.x + box.width
  *   before the draft is applied (after any replaced corridor points are removed)
  * @param {{ walkways?: boolean, rooms?: boolean, entrances?: boolean }} [params.include]
  * @param {number} [params.snapDistance] - how far (map units) a door may be from a walkway
+ * @param {{ x, y, lines }[]} [params.textLabels] - room labels stored with the plan
  * @returns {{ nodes: object[], edges: object[], removeEdges: object[], summary: object }}
  */
 export const buildScanDraft = ({
@@ -91,6 +96,7 @@ export const buildScanDraft = ({
   base = { nodes: [], edges: [] },
   include = {},
   snapDistance,
+  textLabels = [],
 }) => {
   const want = { walkways: true, rooms: true, entrances: true, ...include };
   const taken = new Set(takenIds);
@@ -100,7 +106,7 @@ export const buildScanDraft = ({
   const removeEdges = [];
   const edgeKeys = new Set(base.edges.map((edge) => edgeKey(edge.source, edge.target)));
   const summary = {
-    walkwayPoints: 0, rooms: 0, skippedRooms: 0, unconnectedRooms: 0, entrances: 0,
+    walkwayPoints: 0, rooms: 0, namedRooms: 0, skippedRooms: 0, unconnectedRooms: 0, guessedDoors: 0, entrances: 0,
   };
   const snapLimit = Number.isFinite(snapDistance) && snapDistance > 0
     ? snapDistance
@@ -195,21 +201,69 @@ export const buildScanDraft = ({
     return split;
   };
 
+  /**
+   * A room with no detected door (plans that draw door swings across the
+   * opening hide the gap) but a walkway running along it gets a doorway on
+   * its edge nearest that walkway. Reported as guessed so admins check it.
+   */
+  const guessDoorway = (room, roomNode) => {
+    const box = room.bbox;
+    if (!box) return false;
+    const clampToBox = (point) => ({
+      x: Math.min(box.x + box.width, Math.max(box.x, point.x)),
+      y: Math.min(box.y + box.height, Math.max(box.y, point.y)),
+    });
+    let best = null;
+    segments.forEach((segment) => {
+      const a = byId.get(segment.source);
+      const b = byId.get(segment.target);
+      if (!a || !b) return;
+      const onWalkway = project(room, a, b);
+      const edge = clampToBox(onWalkway);
+      const gap = distance(onWalkway, edge);
+      if (!best || gap < best.gap) best = { gap, edge };
+    });
+    if (!best || best.gap > snapLimit) return false;
+    const doorway = addNode('corridor', best.edge.x, best.edge.y, 'Doorway');
+    // The edge point is within snapLimit of a walkway, so this always attaches.
+    const target = snapToWalkway(doorway);
+    if (!target) {
+      nodes.splice(nodes.indexOf(doorway), 1);
+      byId.delete(doorway.id);
+      return false;
+    }
+    addEdge(roomNode, doorway);
+    addEdge(doorway, target);
+    return true;
+  };
+
   // 2. Rooms, their doorways and inner doors.
   const roomNodes = [];
   if (want.rooms) {
     const rooms = scan.rooms ?? [];
     const mapped = base.nodes.filter((node) => MAPPED_TYPES.has(node.type));
+    // Labels printed just beside a room (callouts) still count for it.
+    const labels = matchLabelsToRooms(rooms, textLabels, { margin: (scan.stats?.doorGap ?? 20) * 3 });
     let counter = 0;
     readingOrder(rooms).forEach(({ room, index }) => {
       if (mapped.some((node) => insideBox(node, room.bbox))) {
         summary.skippedRooms += 1;
         return;
       }
-      counter += 1;
-      roomNodes[index] = addNode('room', room.x, room.y, `Room ${counter}`);
+      summary.rooms += 1;
+      const label = labels[index];
+      if (!label) {
+        counter += 1;
+        roomNodes[index] = addNode('room', room.x, room.y, `Room ${counter}`);
+        return;
+      }
+      const node = addNode(label.type, room.x, room.y, label.name);
+      if (label.room_number) node.room_number = label.room_number;
+      if (label.category) node.category = label.category;
+      if (label.keywords.length > 0) node.keywords = label.keywords;
+      roomNodes[index] = node;
+      summary.namedRooms += 1;
     });
-    summary.rooms = counter;
 
     const linkedPairs = new Set();
     rooms.forEach((room, index) => {
@@ -235,6 +289,10 @@ export const buildScanDraft = ({
           addEdge(doorway, roomNodes[door.to]);
         }
       });
+      if (!connected && guessDoorway(room, roomNode)) {
+        summary.guessedDoors += 1;
+        connected = true;
+      }
       if (!connected) summary.unconnectedRooms += 1;
     });
   }

@@ -4,9 +4,10 @@ import {
 } from 'lucide-react';
 import { useAdminData } from './AdminDataContext';
 import { BUTTON, Card, ErrorNotice } from './AdminUi';
+import PlanImportDialog from './PlanImportDialog';
 import { describeFirestoreError } from '../../services/adminService';
 import {
-  ACCEPTED_PLAN_EXTENSIONS, isFloorPlanPointer, prepareFloorPlan, validatePlanFile,
+  ACCEPTED_PLAN_EXTENSIONS_WITH_PDF, isFloorPlanPointer, isPdfFile, prepareFloorPlan, validatePdfFile, validatePlanFile,
 } from '../../services/floorPlanService';
 
 const kilobytes = (base64) => Math.round((base64.length * 3) / 4 / 1024);
@@ -39,6 +40,8 @@ export default function FloorPlanPanel({
   onUpload,
   onRemove,
   title = 'Floor plan',
+  // Injectable PDF opener (tests); defaults to services/pdfPlanImport.
+  openPdf,
 }) {
   const { uploadFloorPlan, removeFloorPlan, mode } = useAdminData();
   const what = subject ?? `Floor ${floorNumber}`;
@@ -47,6 +50,7 @@ export default function FloorPlanPanel({
   const inputRef = useRef(null);
   const opacityId = useId();
   const [state, setState] = useState({ status: 'idle', message: '' });
+  const [pdfFile, setPdfFile] = useState(null);
 
   const hasPlan = Boolean(floorPlanUrl);
   const isStoredPlan = isFloorPlanPointer(floorPlanUrl);
@@ -68,9 +72,17 @@ export default function FloorPlanPanel({
     }
   };
 
+  const savedMessage = (plan) => {
+    const labels = plan.text_labels?.length ?? 0;
+    return `Plan saved: ${plan.width} × ${plan.height} px, ${kilobytes(plan.data)} KB`
+      + `${mode === 'demo' ? ' (demo session only)' : ''}.`
+      + (labels > 0 ? ` ${labels} room label${labels === 1 ? ' was' : 's were'} read from the PDF: scanning uses them to name rooms.` : '');
+  };
+
   const handleFile = async (file) => {
     if (!file) return;
-    const invalid = validatePlanFile(file);
+    const pdf = isPdfFile(file);
+    const invalid = pdf ? validatePdfFile(file) : validatePlanFile(file);
     if (invalid) {
       setState({ status: 'error', message: invalid });
       return;
@@ -80,16 +92,31 @@ export default function FloorPlanPanel({
       && !window.confirm(`Replace the plan of ${what}? Nodes keep their current positions.`)) {
       return;
     }
+    if (pdf) {
+      setState({ status: 'idle', message: '' });
+      setPdfFile(file);
+      return;
+    }
     await run('processing', async () => {
       const plan = await prepareFloorPlan(file);
       setState({ status: 'uploading', message: '' });
       await upload(plan);
-      setState({
-        status: 'done',
-        message: `Plan saved: ${plan.width} × ${plan.height} px, ${kilobytes(plan.data)} KB`
-          + `${mode === 'demo' ? ' (demo session only)' : ''}.`,
-      });
+      setState({ status: 'done', message: savedMessage(plan) });
     });
+  };
+
+  /** Called by the PDF dialog with the prepared plan; errors stay in the dialog. */
+  const importPdfPlan = async (plan) => {
+    onBusyChange?.(true);
+    try {
+      await upload(plan);
+    } catch (error) {
+      throw new Error(error?.code ? describeFirestoreError(error) : error.message);
+    } finally {
+      onBusyChange?.(false);
+    }
+    setPdfFile(null);
+    setState({ status: 'done', message: savedMessage(plan) });
   };
 
   const handleRemove = async () => {
@@ -114,13 +141,13 @@ export default function FloorPlanPanel({
           {hasPlan && planStatus === 'loading' && 'Loading the floor plan…'}
           {hasPlan && planStatus === 'error' && 'The floor plan image could not be loaded.'}
           {hasPlan && planStatus === 'ready' && `${what} has a plan${isStoredPlan ? '' : ' (external image link)'}.`}
-          {!hasPlan && `Upload a PNG, JPEG or WebP image of ${what} to trace on top of it.`}
+          {!hasPlan && `Upload a PDF, PNG, JPEG or WebP plan of ${what} to trace on top of it. PDFs keep their room names.`}
         </p>
 
         <input
           ref={inputRef}
           type="file"
-          accept={ACCEPTED_PLAN_EXTENSIONS}
+          accept={ACCEPTED_PLAN_EXTENSIONS_WITH_PDF}
           className="sr-only"
           tabIndex={-1}
           aria-label={`Plan image file for ${what}`}
@@ -208,6 +235,15 @@ export default function FloorPlanPanel({
           </button>
         </div>
       </div>
+      {pdfFile && (
+        <PlanImportDialog
+          file={pdfFile}
+          subject={what}
+          openPdf={openPdf}
+          onImport={importPdfPlan}
+          onClose={() => setPdfFile(null)}
+        />
+      )}
     </Card>
   );
 }
