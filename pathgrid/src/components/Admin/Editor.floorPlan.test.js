@@ -10,7 +10,11 @@ import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../../App';
 import { getDemoAdminRepository, resetDemoAdminRepository } from '../../services/adminService';
 import { prepareFloorPlan } from '../../services/floorPlanService';
+import { openPdfPlan } from '../../services/pdfPlanImport';
 import './AdminRoutes';
+
+// pdf.js needs a real browser: the importer is replaced by a fake PDF.
+jest.mock('../../services/pdfPlanImport', () => ({ openPdfPlan: jest.fn() }));
 
 jest.mock('../../services/floorPlanService', () => ({
   ...jest.requireActual('../../services/floorPlanService'),
@@ -45,7 +49,7 @@ afterEach(() => {
 
 test('uploading a plan stores it, grows the canvas and shows plan controls', async () => {
   await openEditor();
-  expect(screen.getByText(/Upload a PNG, JPEG or WebP image of Floor 1/)).toBeInTheDocument();
+  expect(screen.getByText(/Upload a PDF, PNG, JPEG or WebP plan of Floor 1/)).toBeInTheDocument();
   expect(screen.queryByLabelText(/Plan opacity/)).not.toBeInTheDocument();
 
   userEvent.upload(fileInput(), pngFile());
@@ -103,9 +107,110 @@ test('image processing errors are shown and nothing is stored', async () => {
 test('wrong file types are rejected before processing', async () => {
   await openEditor();
   // `applyAccept: false` simulates a browser that ignores the accept attribute.
-  userEvent.upload(fileInput(), new File(['%PDF'], 'plan.pdf', { type: 'application/pdf' }), undefined, { applyAccept: false });
-  expect(await screen.findByRole('alert')).toHaveTextContent(/Export PDF or CAD drawings as PNG/);
+  userEvent.upload(fileInput(), new File(['<svg/>'], 'plan.svg', { type: 'image/svg+xml' }), undefined, { applyAccept: false });
+  expect(await screen.findByRole('alert')).toHaveTextContent(/PNG, JPEG or WebP images, or PDF files/);
   expect(prepareFloorPlan).not.toHaveBeenCalled();
+});
+
+describe('PDF import', () => {
+  // jsdom has no PointerEvent: without it, pointer events carry no coordinates.
+  beforeAll(() => {
+    if (!window.PointerEvent) {
+      window.PointerEvent = class PointerEvent extends MouseEvent {
+        constructor(type, init = {}) {
+          super(type, init);
+          this.pointerId = init.pointerId ?? 1;
+        }
+      };
+    }
+  });
+
+  const pdfFile = () => new File(['%PDF-1.7'], 'campus-plans.pdf', { type: 'application/pdf' });
+  const fakePdf = (overrides = {}) => ({
+    pageCount: 3,
+    renderPreview: jest.fn().mockResolvedValue({ src: 'data:image/png;base64,AA', width: 1000, height: 600 }),
+    importArea: jest.fn().mockResolvedValue({
+      ...PLAN,
+      text_labels: [{ x: 10, y: 20, lines: ['Dining Services', 'A-040'] }, { x: 90, y: 20, lines: ['Bookstore'] }],
+    }),
+    destroy: jest.fn(),
+    ...overrides,
+  });
+
+  test('choose a page, crop the building and import it with its room labels', async () => {
+    const pdf = fakePdf();
+    openPdfPlan.mockResolvedValue(pdf);
+    await openEditor();
+    userEvent.upload(fileInput(), pdfFile());
+
+    const dialog = await screen.findByRole('dialog', { name: 'Import PDF plan for Floor 1' });
+    expect(dialog).toHaveTextContent('campus-plans.pdf');
+    expect(prepareFloorPlan).not.toHaveBeenCalled();
+    await screen.findByAltText('Page 1 preview');
+
+    userEvent.selectOptions(screen.getByLabelText('Page'), '2');
+    await screen.findByAltText('Page 2 preview');
+    expect(pdf.renderPreview).toHaveBeenLastCalledWith(2);
+
+    // Drag from 10% / 10% to 60% / 85% of the preview.
+    const area = screen.getByTestId('crop-surface');
+    jest.spyOn(area, 'getBoundingClientRect').mockReturnValue({
+      left: 0, top: 0, width: 1000, height: 600, right: 1000, bottom: 600, x: 0, y: 0,
+    });
+    fireEvent.pointerDown(area, { clientX: 100, clientY: 60, pointerId: 1 });
+    fireEvent.pointerMove(area, { clientX: 600, clientY: 510, pointerId: 1 });
+    fireEvent.pointerUp(area, { clientX: 600, clientY: 510, pointerId: 1 });
+    expect(screen.getByText('Area: 50% × 75% of the page.')).toBeInTheDocument();
+    expect(screen.getByTestId('crop-area')).toBeInTheDocument();
+
+    userEvent.click(screen.getByRole('button', { name: 'Import plan' }));
+    expect(await screen.findByText(/2 room labels were read from the PDF/)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    const [page, crop] = pdf.importArea.mock.calls[0];
+    expect(page).toBe(2);
+    expect(crop.x).toBeCloseTo(0.1);
+    expect(crop.y).toBeCloseTo(0.1);
+    expect(crop.width).toBeCloseTo(0.5);
+    expect(crop.height).toBeCloseTo(0.75);
+    expect(pdf.destroy).toHaveBeenCalled();
+
+    const stored = await getDemoAdminRepository().getFloorPlan('ENG_MAIN_FL01');
+    expect(stored.text_labels).toEqual([
+      { x: 10, y: 20, lines: ['Dining Services', 'A-040'] }, { x: 90, y: 20, lines: ['Bookstore'] },
+    ]);
+  });
+
+  test('a click is not a crop; "whole page" resets; Escape cancels without storing', async () => {
+    openPdfPlan.mockResolvedValue(fakePdf({ pageCount: 1 }));
+    await openEditor();
+    userEvent.upload(fileInput(), pdfFile());
+    await screen.findByAltText('Page 1 preview');
+    expect(screen.queryByLabelText('Page')).not.toBeInTheDocument();
+    const area = screen.getByTestId('crop-surface');
+    jest.spyOn(area, 'getBoundingClientRect').mockReturnValue({
+      left: 0, top: 0, width: 1000, height: 600, right: 1000, bottom: 600, x: 0, y: 0,
+    });
+    fireEvent.pointerDown(area, { clientX: 100, clientY: 100 });
+    fireEvent.pointerUp(area, { clientX: 102, clientY: 101 });
+    expect(screen.getByText('Area: the whole page.')).toBeInTheDocument();
+
+    fireEvent.pointerDown(area, { clientX: 0, clientY: 0 });
+    fireEvent.pointerUp(area, { clientX: 500, clientY: 300 });
+    userEvent.click(screen.getByRole('button', { name: 'Use the whole page' }));
+    expect(screen.getByText('Area: the whole page.')).toBeInTheDocument();
+
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await expect(getDemoAdminRepository().getFloorPlan('ENG_MAIN_FL01')).resolves.toBeNull();
+  });
+
+  test('a PDF that cannot be opened explains why', async () => {
+    openPdfPlan.mockRejectedValue(new Error('This PDF is password protected. Remove the password and try again.'));
+    await openEditor();
+    userEvent.upload(fileInput(), pdfFile());
+    expect(await screen.findByRole('alert')).toHaveTextContent('password protected');
+    expect(screen.getByRole('button', { name: 'Import plan' })).toBeDisabled();
+  });
 });
 
 describe('measure & calibrate', () => {

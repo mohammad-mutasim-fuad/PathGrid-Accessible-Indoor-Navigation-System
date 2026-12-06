@@ -3,10 +3,16 @@ import {
   fitWithin,
   floorPlanPointer,
   isFloorPlanPointer,
+  isPdfFile,
+  MAX_LABEL_CHARS,
   MAX_PLAN_DATA_CHARS,
   parseFloorPlanPointer,
+  planLabelFields,
   planToDataUrl,
   prepareFloorPlan,
+  prepareFloorPlanFromCanvas,
+  sanitizeTextLabels,
+  validatePdfFile,
   validatePlanFile,
 } from './floorPlanService';
 
@@ -49,10 +55,55 @@ describe('validatePlanFile', () => {
 
   test('explains what is wrong otherwise', () => {
     expect(validatePlanFile(null)).toMatch(/Choose an image/);
-    expect(validatePlanFile(file('application/pdf'))).toMatch(/Export PDF or CAD drawings as PNG/);
+    expect(validatePlanFile(file('application/pdf'))).toMatch(/or PDF files/);
     expect(validatePlanFile(file('image/svg+xml'))).toMatch(/PNG, JPEG or WebP/);
     expect(validatePlanFile(file('image/png', 26 * 1024 * 1024))).toMatch(/larger than 25 MB/);
     expect(validatePlanFile(file('image/png', 0))).toMatch(/empty/);
+  });
+});
+
+describe('PDF files', () => {
+  test('are recognised by type, or by extension when the type is missing', () => {
+    expect(isPdfFile({ type: 'application/pdf', name: 'a' })).toBe(true);
+    expect(isPdfFile({ type: '', name: 'Plans.PDF' })).toBe(true);
+    expect(isPdfFile({ type: 'image/png', name: 'x.pdf' })).toBe(false);
+    expect(isPdfFile(null)).toBe(false);
+  });
+
+  test('may be up to 150 MB, since they never leave the browser', () => {
+    expect(validatePdfFile(file('application/pdf', 26 * 1024 * 1024))).toBe('');
+    expect(validatePdfFile(file('application/pdf', 151 * 1024 * 1024))).toMatch(/larger than 150 MB/);
+    expect(validatePdfFile(file('application/pdf', 0))).toMatch(/empty/);
+    expect(validatePdfFile(file('image/png'))).toMatch(/Choose a PDF/);
+  });
+});
+
+describe('text labels', () => {
+  test('sanitizeTextLabels keeps well-formed entries, rounded and trimmed', () => {
+    expect(sanitizeTextLabels([
+      { x: 1.6, y: 2.2, lines: ['Dining', '', 7, 'A-040'] },
+      { x: 'a', y: 1, lines: ['x'] },
+      { x: 1, y: 1, lines: [] },
+      null,
+      { x: 3, y: 4, lines: ['L'.repeat(200)] },
+    ])).toEqual([
+      { x: 2, y: 2, lines: ['Dining', 'A-040'] },
+      { x: 3, y: 4, lines: ['L'.repeat(80)] },
+    ]);
+    expect(sanitizeTextLabels('nope')).toEqual([]);
+  });
+
+  test('stays within the JSON budget', () => {
+    const many = Array.from({ length: 600 }, (_, i) => ({ x: i, y: i, lines: ['W'.repeat(79), 'V'.repeat(79)] }));
+    const kept = sanitizeTextLabels(many);
+    expect(kept.length).toBeLessThan(600);
+    expect(JSON.stringify(kept).length).toBeLessThanOrEqual(MAX_LABEL_CHARS);
+  });
+
+  test('planLabelFields adds text_labels only when there are some', () => {
+    expect(planLabelFields({ text_labels: [{ x: 1, y: 2, lines: ['Lab'] }] })).toEqual({ text_labels: [{ x: 1, y: 2, lines: ['Lab'] }] });
+    expect(planLabelFields({})).toEqual({});
+    expect(planLabelFields(null)).toEqual({});
   });
 });
 
@@ -139,6 +190,15 @@ describe('prepareFloorPlan', () => {
     await expect(prepareFloorPlan(file(), makeDeps({ sizes: [MAX_PLAN_DATA_CHARS + 1] }).deps))
       .rejects.toThrow(/too detailed to store/);
     await expect(prepareFloorPlan(file('application/pdf'), makeDeps().deps)).rejects.toThrow(/PNG, JPEG or WebP/);
+  });
+
+  test('prepareFloorPlanFromCanvas encodes an already drawn canvas', async () => {
+    const { deps, canvases } = makeDeps();
+    const source = { width: 3000, height: 1500 };
+    const plan = await prepareFloorPlanFromCanvas(source, deps);
+    expect(plan).toMatchObject({ mime_type: 'image/webp', width: 2400, height: 1200 });
+    expect(canvases[0].context.drawImage).toHaveBeenCalledWith(source, 0, 0, 2400, 1200);
+    await expect(prepareFloorPlanFromCanvas({ width: 100, height: 50 }, deps)).rejects.toThrow(/too small/);
   });
 
   test('reports a browser without canvas support', async () => {

@@ -1,13 +1,16 @@
 import {
+  blackTopHat,
   distanceTransform,
   downsampleDarkest,
   findDoors,
+  findPaperRegions,
   joinNearbyPieces,
   labelComponents,
   mergeCloseNodes,
   otsuThreshold,
   pruneGraph,
   removeSmallBlobs,
+  removeSolidShapes,
   scanFloorPlan,
   simplifyPath,
   skeletonToGraph,
@@ -369,4 +372,101 @@ test('room points sit at the centre of rectangular rooms, so rooms in a row line
   });
   const topRow = rooms.filter((room) => room.y < 350).map((room) => room.y);
   expect(Math.max(...topRow) - Math.min(...topRow)).toBeLessThan(8);
+});
+
+/* ------------------------------------------------------------------------- */
+/* Wayfinding-style plans (grey walls on filled buildings)                    */
+/* ------------------------------------------------------------------------- */
+
+describe('wayfinding-style plans', () => {
+  test('blackTopHat finds thin dark lines but not steps or wide shapes', () => {
+    const w = 30;
+    const h = 30;
+    const gray = new Uint8Array(w * h).fill(216);
+    for (let y = 0; y < h; y += 1) gray[y * w + 5] = 160; // thin grey line
+    for (let y = 10; y < 25; y += 1) for (let x = 12; x < 28; x += 1) gray[y * w + x] = 40; // wide box
+    const hat = blackTopHat(gray, w, h, 2);
+    expect(hat[15 * w + 5]).toBe(56);
+    expect(hat[17 * w + 20]).toBe(0);
+    expect(hat[2 * w + 20]).toBe(0);
+  });
+
+  test('removeSolidShapes drops filled boxes and keeps strokes, even where they meet', () => {
+    const w = 40;
+    const h = 40;
+    const mask = new Uint8Array(w * h);
+    for (let x = 0; x < w; x += 1) mask[5 * w + x] = 1; // stroke
+    for (let y = 15; y < 35; y += 1) for (let x = 15; x < 35; x += 1) mask[y * w + x] = 1; // box
+    for (let y = 5; y < 15; y += 1) mask[y * w + 2] = 1; // stroke ending far from the box
+    const result = removeSolidShapes(mask, w, h, 3);
+    expect(result[25 * w + 25]).toBe(0);
+    expect(result[5 * w + 30]).toBe(1);
+    expect(result[10 * w + 2]).toBe(1);
+    expect(removeSolidShapes(new Uint8Array(4), 2, 2, 3)).toEqual(new Uint8Array(4));
+  });
+
+  test('findPaperRegions marks blank regions outside filled buildings, not rooms of line drawings', () => {
+    const labels = new Int32Array([0, 0, 0, 0, 1, 1, 1, 1, 2, 2]);
+    const components = [
+      { id: 0, area: 4, touchesBorder: false },
+      { id: 1, area: 4, touchesBorder: false },
+      { id: 2, area: 2, touchesBorder: false },
+    ];
+    const filled = new Uint8Array([216, 216, 216, 216, 201, 201, 201, 201, 255, 255]);
+    expect([...findPaperRegions(components, labels, filled, 1)]).toEqual([2]);
+    const lineDrawing = new Uint8Array(10).fill(255);
+    expect(findPaperRegions(components, labels, lineDrawing, 1).size).toBe(0);
+  });
+
+  /**
+   * 1400 x 800: a grey-filled building (216) with 4 px grey walls (160), a
+   * corridor between two rows of five rooms, navy label boxes (40) inside
+   * rooms, and outside on blank paper a lawn ringed by a grey path.
+   */
+  const wayfindingPlan = () => {
+    const image = makeImage(1400, 800);
+    image.fill(100, 100, 1100, 700, 216);
+    const wall = 4;
+    const line = (x0, y0, x1, y1) => image.fill(x0, y0, x1, y1, 160);
+    line(100, 100, 1100, 100 + wall);
+    line(100, 700 - wall, 1100, 700);
+    line(100, 100, 100 + wall, 700);
+    line(1100 - wall, 100, 1100, 700);
+    const edges = [100, 300, 500, 700, 900, 1100];
+    [360, 440].forEach((y) => {
+      line(100, y, 1100, y + wall);
+      edges.slice(0, -1).forEach((x0, k) => {
+        const mid = (x0 + edges[k + 1]) / 2;
+        image.fill(mid - 20, y, mid + 20, y + wall, 216);
+      });
+    });
+    edges.slice(1, -1).forEach((x) => {
+      line(x, 100, x + wall, 360);
+      line(x, 440, x + wall, 700);
+    });
+    edges.slice(0, -1).forEach((x0) => {
+      image.fill(x0 + 40, 170, x0 + 160, 230, 40);
+      image.fill(x0 + 40, 560, x0 + 160, 620, 40);
+    });
+    // Lawn ringed by a 24 px grey path.
+    image.fill(1150, 250, 1350, 274, 185);
+    image.fill(1150, 526, 1350, 550, 185);
+    image.fill(1150, 250, 1174, 550, 185);
+    image.fill(1326, 250, 1350, 550, 185);
+    return image;
+  };
+
+  test('finds the corridor and all ten rooms, ignoring label boxes and the lawn', () => {
+    const result = scanFloorPlan(wayfindingPlan(), { doorGapRatio: 50 / 1400 });
+    expect(result.stats.corridorRegions).toBe(1);
+    expect(result.rooms).toHaveLength(10);
+    expect(result.rooms.every((room) => room.x < 1100)).toBe(true);
+    expect(result.walkways.nodes.every((node) => node.y > 370 && node.y < 430)).toBe(true);
+    expect(result.rooms.every((room) => room.doors.some((door) => door.to === 'corridor'))).toBe(true);
+  });
+
+  test('without the line pass, grey walls on a grey fill are missed', () => {
+    const result = scanFloorPlan(wayfindingPlan(), { doorGapRatio: 50 / 1400, lineContrast: 0 });
+    expect(result.rooms.length).toBeLessThan(10);
+  });
 });

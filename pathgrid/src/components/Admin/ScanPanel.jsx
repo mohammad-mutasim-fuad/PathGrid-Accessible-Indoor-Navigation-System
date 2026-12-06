@@ -18,10 +18,14 @@ export const describeDraft = (summary, stats) => {
   if (summary.walkwayPoints > 0) {
     parts.push(`${plural(summary.walkwayPoints, 'walkway point')} in ${plural(stats.corridorRegions, 'corridor area')}`);
   }
-  if (summary.rooms > 0) parts.push(plural(summary.rooms, 'room'));
+  if (summary.rooms > 0) {
+    const named = summary.namedRooms ?? 0;
+    parts.push(`${plural(summary.rooms, 'room')}${named > 0 ? ` (${named} named from the plan’s text)` : ''}`);
+  }
   if (summary.entrances > 0) parts.push(plural(summary.entrances, 'entrance'));
   let message = `Found ${parts.join(', ') || 'nothing new'}.`;
   if (summary.skippedRooms > 0) message += ` Skipped ${plural(summary.skippedRooms, 'room')} that ${summary.skippedRooms === 1 ? 'is' : 'are'} already mapped.`;
+  if (summary.guessedDoors > 0) message += ` ${plural(summary.guessedDoors, 'door')} ${summary.guessedDoors === 1 ? 'was' : 'were'} not visible on the plan and ${summary.guessedDoors === 1 ? 'was' : 'were'} placed on the room edge nearest the corridor: check ${summary.guessedDoors === 1 ? 'it' : 'them'}.`;
   if (summary.unconnectedRooms > 0) message += ` ${plural(summary.unconnectedRooms, 'room')} could not be linked to a corridor: connect ${summary.unconnectedRooms === 1 ? 'it' : 'them'} by hand.`;
   return `${message} The preview is shown in teal.`;
 };
@@ -59,6 +63,7 @@ function Slider({
 export default function ScanPanel({
   floorNumber,
   planSrc,
+  planLabels = [],
   topology,
   takenIds,
   unitsPerMeter,
@@ -119,6 +124,7 @@ export default function ScanPanel({
         unitsPerMeter,
         base,
         include,
+        textLabels: planLabels,
       });
       if (next.nodes.length === 0) {
         const skipped = next.summary.skippedRooms > 0
@@ -126,7 +132,7 @@ export default function ScanPanel({
           : '';
         setState({
           status: 'empty',
-          message: `Nothing new was found.${skipped} Try a larger door gap or a lower corridor shape value, or set the wall darkness manually. Walls must be dark lines on a light background.`,
+          message: `Nothing new was found.${skipped} Try a different door gap (it must be narrower than the corridors) or a lower corridor shape value, or set the wall darkness manually. Walls must be lines darker than the floor around them.`,
         });
         return;
       }

@@ -34,7 +34,9 @@ import { applyEdgeOutOfService, applyElevatorOutOfService, applyLinkedNodeUpdate
 import {
   floorDocId, getNextFloorNumber, planFloorDeletion, validateTransitionWeights,
 } from './graphBuilder';
-import { canvasSizeWithPlan, floorPlanPointer, SITE_PLANS_COLLECTION } from './floorPlanService';
+import {
+  canvasSizeWithPlan, floorPlanPointer, planLabelFields, SITE_PLANS_COLLECTION,
+} from './floorPlanService';
 import { SITE_FIELDS, validateCampus } from './campusService';
 import {
   MAX_UNITS_PER_METER, MIN_UNITS_PER_METER, rescaleTopology,
@@ -284,6 +286,7 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
         height: plan.height,
         updated_at: updatedAt,
         version,
+        ...planLabelFields(plan),
       });
       const pointer = floorPlanPointer(docId, version);
       floor.floor_plan_image_url = pointer;
@@ -354,6 +357,7 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
       const version = Math.max(Date.parse(updatedAt), (sitePlans.get(campusId)?.version ?? 0) + 1);
       sitePlans.set(campusId, {
         campus_id: campusId, mime_type: plan.mime_type, data: plan.data, width: plan.width, height: plan.height, updated_at: updatedAt, version,
+        ...planLabelFields(plan),
       });
       const canvas = canvasSizeWithPlan(
         { canvas_width: campus.site_canvas_width, canvas_height: campus.site_canvas_height },

@@ -1214,6 +1214,7 @@ export default function Editor() {
               key={floorNumber}
               floorNumber={floorNumber}
               planSrc={floorPlan.src}
+              planLabels={floorPlan.labels}
               topology={topology}
               takenIds={takenIds}
               unitsPerMeter={unitsPerMeter}
