@@ -298,20 +298,58 @@ export const drawEndpointMarker = (ctx, node, kind) => {
   ctx.fill();
 };
 
+/** Navigation mode: the current step drawn over the route, in a strong colour. */
+const STEP_COLOR = '#b45309';
+const drawActiveStep = (ctx, segments) => {
+  if (!segments?.length) return;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  [['#ffffff', 16], [STEP_COLOR, 9]].forEach(([color, lineWidth]) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lineWidth;
+    ctx.beginPath();
+    segments.forEach(([a, b]) => {
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+    });
+    ctx.stroke();
+  });
+};
+
+/** Navigation mode: where the current step starts ("you are here"). */
+const drawPosition = (ctx, point) => {
+  if (!point) return;
+  ctx.fillStyle = 'rgba(29, 78, 216, 0.18)';
+  ctx.beginPath();
+  ctx.arc(point.x, point.y, 22, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(point.x, point.y, 10, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#1d4ed8';
+  ctx.beginPath();
+  ctx.arc(point.x, point.y, 7, 0, Math.PI * 2);
+  ctx.fill();
+};
+
 /**
  * Draws a complete floor.
  * @param {CanvasRenderingContext2D} ctx
- * @param {{ width, height, nodes, edges, routeSegments, startNodeId, targetNodeId, image, imageOpacity? }} scene
+ * @param {{ width, height, nodes, edges, routeSegments, startNodeId, targetNodeId, image, imageOpacity?,
+ *           activeSegments?, position? }} scene - activeSegments/position: navigation mode
  */
 export const drawFloor = (ctx, scene) => {
   const {
     width, height, nodes, edges, routeSegments, startNodeId, targetNodeId, image, imageOpacity = 1,
+    activeSegments = [], position = null,
   } = scene;
   const nodeById = new Map(nodes.map((node) => [node.id, node]));
 
   drawBackground(ctx, width, height, image, imageOpacity);
   drawEdges(ctx, edges, nodeById);
   drawRoute(ctx, routeSegments);
+  drawActiveStep(ctx, activeSegments);
   nodes.forEach((node) => drawNodeSymbol(ctx, node));
   nodes
     .filter((node) => LABELLED_TYPES.has(node.type))
@@ -321,4 +359,5 @@ export const drawFloor = (ctx, scene) => {
   const target = nodeById.get(targetNodeId);
   if (start) drawEndpointMarker(ctx, start, 'start');
   if (target) drawEndpointMarker(ctx, target, 'target');
+  drawPosition(ctx, position);
 };

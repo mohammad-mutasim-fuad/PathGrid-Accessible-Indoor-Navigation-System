@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef } from 'react';
+import {
+  useCallback, useEffect, useMemo, useRef,
+} from 'react';
 import { TransformComponent, TransformWrapper } from 'react-zoom-pan-pinch';
 import { Maximize, Minus, Plus } from 'lucide-react';
 import { drawFloor, getRenderScale, isOutOfServiceElevator } from './mapRenderer';
@@ -31,6 +33,8 @@ export const ZoomButton = ({ label, onClick, children }) => (
  * @param {number} props.height - logical map height
  * @param {string} [props.floorPlanImageUrl] - optional blueprint drawn beneath the graph
  * @param {string} [props.buildingId] - on a campus, the building being shown
+ * @param {{ x: number, y: number }|null} [props.focusPoint] - navigation mode: centre and zoom here
+ * @param {Array<[object, object]>} [props.activeSegments] - navigation mode: the current step
  */
 export default function MapCanvas({
   floor,
@@ -43,6 +47,8 @@ export default function MapCanvas({
   height,
   floorPlanImageUrl = '',
   buildingId,
+  focusPoint = null,
+  activeSegments = [],
 }) {
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
@@ -64,20 +70,59 @@ export default function MapCanvas({
     canvas.height = Math.round(height * scale);
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     drawFloor(ctx, {
-      width, height, nodes, edges, routeSegments, startNodeId, targetNodeId, image,
+      width, height, nodes, edges, routeSegments, startNodeId, targetNodeId, image, activeSegments, position: focusPoint,
     });
-  }, [width, height, nodes, edges, routeSegments, startNodeId, targetNodeId, image]);
+  }, [width, height, nodes, edges, routeSegments, startNodeId, targetNodeId, image, activeSegments, focusPoint]);
 
-  // Fit the whole floor into view on floor change and when the viewport resizes.
+  // Navigation mode: centre the current step and zoom in a little. On narrow
+  // screens the navigation panel covers the lower half of the map, so the
+  // step is centred in the visible part above it.
+  const focusRef = useRef({ point: focusPoint, segments: activeSegments });
+  focusRef.current = { point: focusPoint, segments: activeSegments };
+  const showFocus = useCallback((animationTime = 250) => {
+    const { point, segments } = focusRef.current;
+    const container = containerRef.current;
+    const api = transformRef.current;
+    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y) || !container || !api?.setTransform) return false;
+    const viewW = container.clientWidth || 1;
+    const viewH = container.clientHeight || 1;
+    const narrow = typeof window.matchMedia === 'function' && !window.matchMedia('(min-width: 768px)').matches;
+    // Visible map: on phones the navigation panel covers the lower ~45%.
+    const visibleH = narrow ? viewH * 0.55 : viewH;
+    // Fit the whole step (start point and its path), with a margin.
+    const xs = [point.x, ...(segments ?? []).flatMap(([a, b]) => [a.x, b.x])];
+    const ys = [point.y, ...(segments ?? []).flatMap(([a, b]) => [a.y, b.y])];
+    const margin = 80;
+    const boxW = Math.max(...xs) - Math.min(...xs) + margin * 2;
+    const boxH = Math.max(...ys) - Math.min(...ys) + margin * 2;
+    const fitFloor = Math.min(viewW / width, viewH / height);
+    const scale = Math.min(6, fitFloor * 4, Math.max(fitFloor, Math.min(viewW / boxW, visibleH / boxH)));
+    const centreX = (Math.max(...xs) + Math.min(...xs)) / 2;
+    const centreY = (Math.max(...ys) + Math.min(...ys)) / 2;
+    api.setTransform(viewW / 2 - centreX * scale, visibleH / 2 - centreY * scale, scale, animationTime);
+    return true;
+  }, [width, height]);
+
+  // Fit the whole floor into view on floor change and when the viewport
+  // resizes; while navigating, keep the current step in view instead.
   useEffect(() => {
-    const fit = () => transformRef.current?.fitToView?.({ animationTime: 150 });
+    const fit = () => {
+      if (!showFocus(150)) transformRef.current?.fitToView?.({ animationTime: 150 });
+    };
     fit();
     const container = containerRef.current;
     if (!container || typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(() => fit());
     observer.observe(container);
     return () => observer.disconnect();
-  }, [floor, width, height]);
+  }, [floor, width, height, showFocus]);
+
+  // Each new step: move to it.
+  const focusX = focusPoint?.x;
+  const focusY = focusPoint?.y;
+  useEffect(() => {
+    showFocus();
+  }, [focusX, focusY, showFocus]);
 
   const outOfServiceCount = nodes.filter(isOutOfServiceElevator).length;
   const ariaLabel = [
