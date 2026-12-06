@@ -659,3 +659,55 @@ describe('Campus site map (step 6b)', () => {
     await assertFails(setDoc(doc(db, 'site_plans/MAIN_CAMPUS'), { ...PLAN, extra: 1 }));
   });
 });
+
+describe('Building management (dbService.createBuilding / deleteBuilding)', () => {
+  const NOW = '2026-12-07T10:00:00.000Z';
+  /** The exact writes of createBuilding: building + empty floors 0..2, in a transaction. */
+  const createBuilding = (db, id = 'LIB') => runTransaction(db, async (tx) => {
+    await tx.get(doc(db, `buildings/${id}`));
+    tx.set(doc(db, `buildings/${id}`), {
+      building_id: id, building_name: 'Library', total_floors: 2, default_floor: 0, isMapUpdated: true, last_updated_timestamp: NOW,
+    });
+    [0, 1, 2].forEach((n) => tx.set(doc(db, `floors/${id}_FL0${n}`), {
+      building_id: id, floor_number: n, floor_plan_image_url: '', graph_topology: { nodes: [], edges: [] },
+    }));
+  });
+
+  test('an admin can create a building with its floors; visitors and users cannot', async () => {
+    await assertFails(createBuilding(publicDb()));
+    await assertFails(createBuilding(userDb()));
+    await assertSucceeds(createBuilding(listedAdminDb()));
+    await assertSucceeds(getDoc(doc(publicDb(), 'floors/LIB_FL00')));
+  });
+
+  test('an admin can rename a building (updateBuildingDetails batch)', async () => {
+    const db = claimAdminDb();
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'buildings/ENG_MAIN'), {
+      building_name: 'Engineering Hall', default_floor: 1, isMapUpdated: true, last_updated_timestamp: NOW,
+    });
+    await assertSucceeds(batch.commit());
+    await assertFails(updateDoc(doc(userDb(), 'buildings/ENG_MAIN'), { building_name: 'Hacked' }));
+  });
+
+  test('deleting a building removes floors, plans and campus links in one batch', async () => {
+    await assertSucceeds(createBuilding(listedAdminDb()));
+    await assertSucceeds(setDoc(doc(listedAdminDb(), 'campuses/MAIN'), {
+      campus_id: 'MAIN', campus_name: 'Main', building_ids: ['ENG_MAIN', 'LIB'], connections: [],
+    }));
+    const deleteAll = (db) => {
+      const batch = writeBatch(db);
+      [0, 1, 2].forEach((n) => {
+        batch.delete(doc(db, `floors/LIB_FL0${n}`));
+        batch.delete(doc(db, `floor_plans/LIB_FL0${n}`));
+      });
+      batch.set(doc(db, 'campuses/MAIN'), {
+        campus_id: 'MAIN', campus_name: 'Main', building_ids: ['ENG_MAIN'], connections: [], isMapUpdated: true, last_updated_timestamp: NOW,
+      });
+      batch.delete(doc(db, 'buildings/LIB'));
+      return batch.commit();
+    };
+    await assertFails(deleteAll(userDb()));
+    await assertSucceeds(deleteAll(listedAdminDb()));
+  });
+});

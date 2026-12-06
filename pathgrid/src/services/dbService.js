@@ -34,6 +34,9 @@ import {
   MAX_UNITS_PER_METER, MIN_UNITS_PER_METER, rescaleTopology,
 } from './distance';
 import { SITE_FIELDS, validateCampus } from './campusService';
+import {
+  newBuildingDocuments, removeBuildingFromCampus, validateBuildingDetails, validateNewBuilding,
+} from './buildingService';
 import mockMapData from '../data/mockMapData.json';
 
 export { FLOOR_PLANS_COLLECTION };
@@ -432,6 +435,86 @@ export const subscribeToMapUpdates = (buildingId, onMapUpdated, onError) => {
 /* ------------------------------------------------------------------------- */
 /* Admin writes (require an authenticated admin + Firestore security rules)   */
 /* ------------------------------------------------------------------------- */
+
+/**
+ * Creates a building with `floorCount` empty floors (numbered from
+ * `firstFloor`) in one transaction. Refuses an ID that is already taken.
+ *
+ * @param {{ building_id, building_name, floorCount, firstFloor }} input
+ * @returns {Promise<{ building_id: string, floors: number[] }>}
+ */
+export const createBuilding = async (input) => {
+  const errors = validateNewBuilding(input);
+  if (errors.length > 0) throw new Error(errors.join(' '));
+  const firestore = requireDb();
+  const { building, floors } = newBuildingDocuments(input);
+  return runTransaction(firestore, async (transaction) => {
+    const bRef = buildingRef(firestore, building.building_id);
+    if ((await transaction.get(bRef)).exists()) {
+      throw new Error(`A building with the ID ${building.building_id} already exists. Choose another ID.`);
+    }
+    transaction.set(bRef, { ...building, ...mapUpdatedFields() });
+    floors.forEach((floor) => transaction.set(floorRef(firestore, building.building_id, floor.floor_number), floor));
+    return { building_id: building.building_id, floors: floors.map((floor) => floor.floor_number) };
+  });
+};
+
+/**
+ * Renames a building and/or changes its default floor.
+ * @param {string} buildingId
+ * @param {{ building_name: string, default_floor?: number }} changes
+ */
+export const updateBuildingDetails = async (buildingId, changes) => {
+  assertBuildingId(buildingId);
+  const firestore = requireDb();
+  const existing = await getDocs(
+    query(collection(firestore, FLOORS_COLLECTION), where('building_id', '==', buildingId)),
+  );
+  const floorNumbers = existing.docs
+    .map((floorDoc) => normalizeFloor(floorDoc.id, floorDoc.data()).floor_number)
+    .filter((n) => n !== null);
+  const errors = validateBuildingDetails(changes, floorNumbers);
+  if (errors.length > 0) throw new Error(errors.join(' '));
+  const update = { building_name: changes.building_name.trim(), ...mapUpdatedFields() };
+  if (Number.isInteger(changes.default_floor)) update.default_floor = changes.default_floor;
+  const batch = writeBatch(firestore);
+  batch.update(buildingRef(firestore, buildingId), update);
+  await batch.commit();
+};
+
+/**
+ * Deletes a building, all its floors and floor plan images, and takes it out
+ * of its campus (membership, connections, site map doors), in one batch.
+ *
+ * @returns {Promise<{ deletedFloors: number, campuses: { campus_id, removedConnections, removedDoors }[] }>}
+ */
+export const deleteBuilding = async (buildingId) => {
+  assertBuildingId(buildingId);
+  const firestore = requireDb();
+  const [floorSnap, campusSnap] = await Promise.all([
+    getDocs(query(collection(firestore, FLOORS_COLLECTION), where('building_id', '==', buildingId))),
+    getDocs(query(collection(firestore, CAMPUSES_COLLECTION), where('building_ids', 'array-contains', buildingId))),
+  ]);
+  const batch = writeBatch(firestore);
+  floorSnap.docs.forEach((floorDoc) => {
+    batch.delete(floorDoc.ref);
+    batch.delete(doc(firestore, FLOOR_PLANS_COLLECTION, floorDoc.id));
+  });
+  const campuses = campusSnap.docs.map((campusDoc) => {
+    const { campus, removedConnections, removedDoors } = removeBuildingFromCampus(
+      normalizeCampus(campusDoc.id, campusDoc.data()),
+      buildingId,
+    );
+    const data = Object.fromEntries(CAMPUS_FIELDS
+      .filter((field) => campus[field] !== undefined)
+      .map((field) => [field, campus[field]]));
+    batch.set(campusDoc.ref, { ...data, ...mapUpdatedFields() });
+    return { campus_id: campus.campus_id, removedConnections, removedDoors };
+  });
+  batch.delete(buildingRef(firestore, buildingId));
+  await batch.commit();
+  return { deletedFloors: floorSnap.size, campuses };
+};
 
 /**
  * Creates or merges building metadata.

@@ -3,7 +3,7 @@ import {
   Link, NavLink, Outlet, useMatch, useNavigate,
 } from 'react-router-dom';
 import {
-  ExternalLink, FlaskConical, LayoutDashboard, LogOut, Map as MapIcon, PenTool, QrCode, Settings as SettingsIcon, Waypoints,
+  Building2, ExternalLink, FlaskConical, LayoutDashboard, LogOut, Map as MapIcon, PenTool, QrCode, Settings as SettingsIcon, Waypoints,
 } from 'lucide-react';
 import { useAdminAuth } from './AdminAuthContext';
 import { useAdminData } from './AdminDataContext';
@@ -12,6 +12,7 @@ import OfflineBanner from '../OfflineBanner';
 
 const NAV_ITEMS = [
   { to: '/admin/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { to: '/admin/buildings', label: 'Buildings', icon: Building2 },
   { to: '/admin/editor', label: 'Map Editor', icon: PenTool },
   { to: '/admin/campus', label: 'Campus', icon: Waypoints },
   { to: '/admin/qr-codes', label: 'QR Codes', icon: QrCode },
@@ -33,6 +34,7 @@ export default function AdminLayout() {
   } = useAdminData();
   const navigate = useNavigate();
   const isSettingsRoute = useMatch('/admin/settings') !== null;
+  const isBuildingsRoute = useMatch('/admin/buildings') !== null;
   const [signingOut, setSigningOut] = useState(false);
 
   const handleLogout = async () => {
@@ -125,22 +127,39 @@ export default function AdminLayout() {
           {status === 'loading' && <AdminLoading label="Loading building data…" />}
           {status === 'error' && <ErrorNotice message={`Could not load building data: ${error}`} onRetry={retry} />}
 
-          {/* Empty database: Settings stays usable so the sample building can be loaded. */}
+          {/* Empty database: Buildings and Settings stay usable to create the first building. */}
+          {status === 'empty' && isBuildingsRoute && (
+            <>
+              <p role="note" className="mb-6 rounded-lg border-2 border-blue-700 bg-blue-50 px-4 py-3 text-sm text-blue-950">
+                <strong>No buildings yet.</strong>
+                {' '}
+                Create your first building below.
+              </p>
+              <Outlet />
+            </>
+          )}
           {status === 'empty' && isSettingsRoute && (
             <>
               <p role="note" className="mb-6 rounded-lg border-2 border-blue-700 bg-blue-50 px-4 py-3 text-sm text-blue-950">
                 <strong>No buildings yet.</strong>
                 {' '}
-                Use &ldquo;Load sample building&rdquo; below to create one, or add a building document in Firestore.
+                Use &ldquo;Load sample building&rdquo; below, or
+                {' '}
+                <Link to="/admin/buildings" className="font-semibold underline">create a building</Link>
+                .
               </p>
               <Outlet />
             </>
           )}
-          {status === 'empty' && !isSettingsRoute && (
+          {status === 'empty' && !isSettingsRoute && !isBuildingsRoute && (
             <div className="space-y-3">
-              <ErrorNotice message="No buildings found. Create a building document in Firestore to get started." />
+              <ErrorNotice message="No buildings found. Create a building to get started." />
               <p className="text-sm text-slate-700">
-                Or
+                <Link to="/admin/buildings" className="font-semibold text-blue-800 underline">
+                  Create a building
+                </Link>
+                {' '}
+                or
                 {' '}
                 <Link to="/admin/settings" className="font-semibold text-blue-800 underline">
                   load the sample building from Settings

@@ -106,8 +106,25 @@ describe('empty buildings collection', () => {
     expect(await within(main).findByText(/No buildings found/)).toBeInTheDocument();
     expect(screen.queryByRole('heading', { level: 1, name: heading })).not.toBeInTheDocument();
 
-    // ...with a way out to Settings.
+    // ...with ways out: create a building, or load the sample one in Settings.
+    expect(within(main).getByRole('link', { name: 'Create a building' })).toHaveAttribute('href', '/admin/buildings');
     userEvent.click(within(main).getByRole('link', { name: 'load the sample building from Settings' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
+  });
+
+  test('the first building can be created on the Buildings page', async () => {
+    await signInToDemoAt('/admin/buildings');
+    await screen.findByRole('heading', { level: 1, name: 'Buildings' });
+    const main = screen.getByRole('main');
+    expect(within(main).getByText('No buildings yet.')).toBeInTheDocument();
+    expect(within(main).getByText('No buildings yet. Create your first one with the form.')).toBeInTheDocument();
+
+    userEvent.type(screen.getByLabelText('Building name'), 'Library');
+    userEvent.click(screen.getByRole('button', { name: 'Create building' }));
+
+    expect(await screen.findByText(/Created Library \(LIBRARY\) with 1 empty floor\./)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('No buildings yet.')).not.toBeInTheDocument());
+    userEvent.click(screen.getByRole('link', { name: 'Map Editor' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Map Editor' })).toBeInTheDocument();
   });
 });
