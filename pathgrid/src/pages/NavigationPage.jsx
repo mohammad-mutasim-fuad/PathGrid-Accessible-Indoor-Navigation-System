@@ -6,6 +6,8 @@ import MapCanvas from '../components/MapCanvas';
 import FloorPicker from '../components/FloorPicker';
 import BuildingPicker from '../components/BuildingPicker';
 import RoomSelector from '../components/RoomSelector';
+import NavigationMode from '../components/NavigationMode';
+import { buildNavigationSteps, stepSegments } from '../services/navigationSteps';
 import { findNearest, findShortestPath } from '../services/aStarEngine';
 import {
   getFloorPlan, listBuildings, loadBuildingGraph, loadCampusForBuilding, subscribeToMapUpdates,
@@ -82,6 +84,8 @@ export default function NavigationPage() {
   const [isWheelchairMode, setIsWheelchairMode] = useState(false);
   const [routeRequest, setRouteRequest] = useState(null);
   const [toast, setToast] = useState('');
+  // Turn-by-turn navigation: index of the current step, or null when not navigating.
+  const [navIndex, setNavIndex] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
 
   const facilityUpdateRef = useRef(false);
@@ -221,6 +225,16 @@ export default function NavigationPage() {
   }, [routeRequest, graph]);
 
   const route = routeResult?.found ? routeResult : null;
+  const navSteps = useMemo(() => buildNavigationSteps(route), [route]);
+  const navigating = navIndex !== null && navSteps.length > 0;
+  const navStep = navigating ? navSteps[Math.min(navIndex, navSteps.length - 1)] : null;
+  const navSegments = useMemo(
+    () => (navStep ? stepSegments(navStep, route?.path, { floor: activeFloor, buildingId: viewBuildingId }) : []),
+    [navStep, route, activeFloor, viewBuildingId],
+  );
+  const navFocus = navStep && navStep.floor === activeFloor && (!campusMode || navStep.buildingId === activeBuildingId)
+    ? navStep.focus
+    : null;
   const routeFloors = useMemo(() => getRouteFloors(route?.path, viewBuildingId), [route, viewBuildingId]);
   const routeLevels = useMemo(() => getRouteLevels(route?.path), [route]);
   const routeBuildingIds = useMemo(
@@ -241,6 +255,24 @@ export default function NavigationPage() {
       targetNode: nodeById.get(routeRequest.target),
     })
     : '';
+
+  // Navigation follows the steps: show each step's building and floor. A
+  // re-route (facility change, wheelchair toggle) keeps the step in range;
+  // losing the route ends navigation.
+  useEffect(() => {
+    if (navIndex === null) return;
+    if (navSteps.length === 0) {
+      setNavIndex(null);
+      return;
+    }
+    if (navIndex > navSteps.length - 1) {
+      setNavIndex(navSteps.length - 1);
+      return;
+    }
+    const step = navSteps[navIndex];
+    if (campusMode && step.buildingId) setActiveBuildingId(step.buildingId);
+    if (Number.isFinite(step.floor)) setActiveFloor(step.floor);
+  }, [navIndex, navSteps, campusMode]);
 
   // Toast when a facility change altered the active route.
   useEffect(() => {
@@ -347,6 +379,9 @@ export default function NavigationPage() {
     },
   })), [graph, startNodeId, isWheelchairMode]);
 
+  const handleStartNavigation = useCallback(() => setNavIndex(0), []);
+  const handleExitNavigation = useCallback(() => setNavIndex(null), []);
+
   const handleStepSelect = useCallback((step) => {
     focusNodeFloor(step.maneuver === 'change-floor' ? step.toNodeId : step.fromNodeId);
   }, [focusNodeFloor]);
@@ -406,26 +441,38 @@ export default function NavigationPage() {
         {buildingData && loadState.status !== 'error'
           && (campusMode || (buildingData.floors.length > 0 && activeFloor !== null)) && (
           <>
-            <RoomSelector
-              qrStartNodeId={qrStartId}
-              quickActions={quickActions}
-              shareUrl={shareUrl}
-              locations={locations}
-              startNodeId={startNodeId}
-              targetNodeId={targetNodeId}
-              onStartChange={handleStartChange}
-              onTargetChange={handleTargetChange}
-              onSwap={handleSwap}
-              isWheelchairMode={isWheelchairMode}
-              onWheelchairModeChange={handleWheelchairModeChange}
-              onFindRoute={handleFindRoute}
-              route={route}
-              routeFloorCount={new Set(routeLevels
-                .filter((level) => level.buildingId !== SITE_ID)
-                .map((level) => `${level.buildingId}#${level.floor}`)).size}
-              routeError={routeError}
-              onStepSelect={handleStepSelect}
-            />
+            {navigating ? (
+              <NavigationMode
+                steps={navSteps}
+                index={navStep.index}
+                onIndexChange={setNavIndex}
+                onExit={handleExitNavigation}
+                destinationName={nodeById.get(routeRequest?.target)?.name ?? 'your destination'}
+                wheelchair={Boolean(routeRequest?.wheelchair)}
+              />
+            ) : (
+              <RoomSelector
+                onStartNavigation={handleStartNavigation}
+                qrStartNodeId={qrStartId}
+                quickActions={quickActions}
+                shareUrl={shareUrl}
+                locations={locations}
+                startNodeId={startNodeId}
+                targetNodeId={targetNodeId}
+                onStartChange={handleStartChange}
+                onTargetChange={handleTargetChange}
+                onSwap={handleSwap}
+                isWheelchairMode={isWheelchairMode}
+                onWheelchairModeChange={handleWheelchairModeChange}
+                onFindRoute={handleFindRoute}
+                route={route}
+                routeFloorCount={new Set(routeLevels
+                  .filter((level) => level.buildingId !== SITE_ID)
+                  .map((level) => `${level.buildingId}#${level.floor}`)).size}
+                routeError={routeError}
+                onStepSelect={handleStepSelect}
+              />
+            )}
 
             <div className="relative min-w-0 flex-1">
               {campusMode && (
@@ -455,6 +502,8 @@ export default function NavigationPage() {
                 width={canvasSize.width}
                 height={canvasSize.height}
                 floorPlanImageUrl={floorPlan.src}
+                focusPoint={navFocus}
+                activeSegments={navSegments}
                 />
               )}
 
@@ -465,7 +514,7 @@ export default function NavigationPage() {
                 routeFloors={routeFloors}
               />
 
-              {nextLevel && (
+              {nextLevel && !navigating && (
                 <div className={`pointer-events-none absolute inset-x-0 z-10 flex justify-center px-20 ${campusMode ? 'top-20' : 'top-3'}`}>
                   <button
                     type="button"

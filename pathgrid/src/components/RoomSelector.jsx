@@ -2,39 +2,20 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Accessibility,
-  ArrowUp,
   ArrowUpDown,
   ChevronDown,
   ChevronUp,
   CircleAlert,
-  CornerUpLeft,
-  CornerUpRight,
-  Flag,
   MapPin,
-  MoveVertical,
   Navigation,
-  Building2,
-  Footprints,
   QrCode,
   Route,
   Share2,
-  Undo2,
 } from 'lucide-react';
 import { formatDistance, groupLocationsByFloor, parseQrParams } from '../services/routeUtils';
 import PlaceSearch from './PlaceSearch';
+import { maneuverIcon } from './maneuverIcons';
 
-const MANEUVER_ICONS = {
-  depart: Navigation,
-  straight: ArrowUp,
-  continue: ArrowUp,
-  left: CornerUpLeft,
-  right: CornerUpRight,
-  'u-turn': Undo2,
-  'change-floor': MoveVertical,
-  'change-building': Building2,
-  outdoor: Footprints,
-  arrive: Flag,
-};
 
 function LocationSelect({
   id, label, icon: Icon, value, onChange, groups, isWheelchairMode, placeholder,
@@ -115,7 +96,7 @@ function DirectionsList({ steps, onStepSelect }) {
   return (
     <ol className="mt-2 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
       {steps.map((step, index) => {
-        const Icon = MANEUVER_ICONS[step.maneuver] ?? ArrowUp;
+        const Icon = maneuverIcon(step.maneuver);
         const highlight = step.maneuver === 'change-floor';
         return (
           <li key={`${step.fromNodeId}-${step.toNodeId}-${index}`}>
@@ -170,6 +151,7 @@ function DirectionsList({ steps, onStepSelect }) {
  * @param {string|null} [props.qrStartNodeId] - resolved QR start id (defaults to the URL's ?start=)
  * @param {{ id: string, label: string, onSelect: () => void }[]} [props.quickActions] - e.g. "Nearest restroom"
  * @param {string|null} [props.shareUrl] - link to the chosen destination, for "Share directions"
+ * @param {() => void} [props.onStartNavigation] - opens turn-by-turn navigation for the route
  */
 export default function RoomSelector({
   locations,
@@ -182,6 +164,7 @@ export default function RoomSelector({
   onWheelchairModeChange,
   onFindRoute,
   route = null,
+  onStartNavigation,
   routeFloorCount = 0,
   routeError = '',
   onStepSelect,
@@ -388,6 +371,16 @@ export default function RoomSelector({
               {`Route found: ${formatDistance(route.totalDistance)}, ${route.directions.length - 1} steps`}
               {isWheelchairMode ? ', step-free.' : '.'}
             </p>
+            {onStartNavigation && (
+              <button
+                type="button"
+                onClick={onStartNavigation}
+                className="mt-3 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 text-base font-bold text-white hover:bg-blue-800 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-blue-900"
+              >
+                <Navigation aria-hidden="true" className="h-5 w-5" />
+                Start navigation
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setShowDirections((value) => !value)}
