@@ -7,7 +7,7 @@
  * worker URL uses `import.meta`, which webpack bundles but Jest cannot
  * parse, so tests mock this module.
  */
-import { scanFloorPlan } from './planScanner';
+import { dominantColors, scanFloorPlan } from './planScanner';
 
 const SCAN_TIMEOUT_MS = 60000;
 
@@ -63,3 +63,6 @@ export const runScan = (image, options) => {
 
 /** Reads `src` and scans it. */
 export const scanPlanImage = async (src, options) => runScan(await readImagePixels(src), options);
+
+/** The main colours of a plan image, for picking the path colour on campus maps. */
+export const readPlanColors = async (src, count = 8) => dominantColors(await readImagePixels(src), count);

@@ -798,6 +798,8 @@ export const findDoors = (seeds, walls, w, h) => {
  * }}
  */
 export const scanFloorPlan = (image, options = {}) => {
+  // Campus maps that draw paths as coloured lines: trace that colour instead.
+  if (Array.isArray(options.pathColor)) return scanPathColor(image, options);
   const started = Date.now();
   const {
     doorGap: doorGapPx, doorGapRatio, corridorAspect, threshold, lineContrast, removeSolidFills,
@@ -970,6 +972,175 @@ export const scanFloorPlan = (image, options = {}) => {
       corridorHalfWidth: Math.round(meanHalfWidth * factor),
       corridorRegions: corridorIds.size,
       roomRegions: rooms.length,
+      ms: Date.now() - started,
+    },
+  };
+};
+
+/* ------------------------------------------------------------------------- */
+/* Coloured paths (campus maps)                                               */
+/* ------------------------------------------------------------------------- */
+
+/** Longest side scanned for coloured paths: paths are thin, so keep detail. */
+export const PATH_SCAN_MAX_DIMENSION = 1200;
+export const DEFAULT_PATH_TOLERANCE = 16;
+/** Colours closer than this are one swatch (compression splits flat colours into shades). */
+const SWATCH_MERGE_DISTANCE = 20;
+
+/**
+ * The most common colours of an image, for choosing the path colour:
+ * [{ color: [r, g, b], share }] (share = fraction of pixels), most common
+ * first. Colours are grouped in steps of 16 per channel, each group is
+ * reported by its most common exact colour, and near-identical shades
+ * (JPEG/WebP compression) are merged into the more common one.
+ */
+export const dominantColors = (image, count = 8) => {
+  const { data, width, height } = image;
+  const step = Math.max(1, Math.floor(Math.sqrt((width * height) / 250000)));
+  const groups = new Map();
+  let total = 0;
+  for (let y = 0; y < height; y += step) {
+    for (let x = 0; x < width; x += step) {
+      const i = (y * width + x) * 4;
+      if (data[i + 3] < 128) continue; // eslint-disable-line no-continue
+      const key = ((data[i] >> 4) << 8) | ((data[i + 1] >> 4) << 4) | (data[i + 2] >> 4); // eslint-disable-line no-bitwise
+      const exact = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2]; // eslint-disable-line no-bitwise
+      let group = groups.get(key);
+      if (!group) {
+        group = { count: 0, exact: new Map() };
+        groups.set(key, group);
+      }
+      group.count += 1;
+      group.exact.set(exact, (group.exact.get(exact) ?? 0) + 1);
+      total += 1;
+    }
+  }
+  const candidates = [...groups.values()]
+    .sort((a, b) => b.count - a.count)
+    .map((group) => {
+      let best = 0;
+      let bestCount = -1;
+      group.exact.forEach((n, value) => {
+        if (n > bestCount) {
+          best = value;
+          bestCount = n;
+        }
+      });
+      return {
+        color: [(best >> 16) & 255, (best >> 8) & 255, best & 255], // eslint-disable-line no-bitwise
+        share: group.count / Math.max(1, total),
+      };
+    });
+  const merged = [];
+  candidates.forEach((candidate) => {
+    const near = merged.find((m) => Math.hypot(
+      m.color[0] - candidate.color[0],
+      m.color[1] - candidate.color[1],
+      m.color[2] - candidate.color[2],
+    ) <= SWATCH_MERGE_DISTANCE);
+    if (near) near.share += candidate.share;
+    else merged.push({ ...candidate });
+  });
+  return merged.sort((a, b) => b.share - a.share).slice(0, count);
+};
+
+/**
+ * Traces paths drawn as coloured lines (illustrated campus maps): pixels
+ * within `pathTolerance` of `pathColor` are path, small gaps (labels printed
+ * on a path) are closed, specks dropped, and the bands are thinned to centre
+ * lines and turned into a walkway graph like scanFloorPlan's.
+ *
+ * @param {{ data, width, height }} image - RGBA pixels
+ * @param {{ pathColor: number[], pathTolerance?: number }} options
+ * @returns same shape as scanFloorPlan (rooms and entrances empty)
+ */
+export const scanPathColor = (image, options = {}) => {
+  const started = Date.now();
+  if (!image?.data || !(image.width > 0) || !(image.height > 0)) throw new TypeError('A map image is required.');
+  if (image.data.length < image.width * image.height * 4) throw new RangeError('Image data is smaller than its dimensions.');
+  const [tr, tg, tb] = options.pathColor;
+  const tolerance = Number.isFinite(options.pathTolerance) ? options.pathTolerance : DEFAULT_PATH_TOLERANCE;
+  const factor = Math.max(1, Math.ceil(Math.max(image.width, image.height) / PATH_SCAN_MAX_DIMENSION));
+  const w = Math.ceil(image.width / factor);
+  const h = Math.ceil(image.height / factor);
+  const toPlan = (value) => Math.round(value * factor + factor / 2);
+
+  // A scan pixel is path when any image pixel in its block has the colour.
+  let mask = new Uint8Array(w * h);
+  const limit = tolerance * tolerance;
+  for (let y = 0; y < image.height; y += 1) {
+    const row = Math.floor(y / factor) * w;
+    for (let x = 0; x < image.width; x += 1) {
+      const i = (y * image.width + x) * 4;
+      const dr = image.data[i] - tr;
+      const dg = image.data[i + 1] - tg;
+      const db = image.data[i + 2] - tb;
+      if (image.data[i + 3] >= 128 && dr * dr + dg * dg + db * db <= limit) mask[row + Math.floor(x / factor)] = 1;
+    }
+  }
+
+  // Close small gaps (closing = dilate then erode the path mask).
+  const inverted = new Uint8Array(w * h);
+  for (let i = 0; i < inverted.length; i += 1) inverted[i] = mask[i] ? 0 : 255;
+  const closed = rankFilter(rankFilter(inverted, w, h, 2, false), w, h, 2, true);
+  for (let i = 0; i < mask.length; i += 1) mask[i] = closed[i] < 128 ? 1 : 0;
+  const longSide = Math.max(w, h);
+  mask = removeSmallBlobs(mask, w, h, Math.max(6, Math.round(longSide * 0.02)));
+
+  const halfWidthOf = (m) => {
+    const empty = new Uint8Array(w * h);
+    for (let i = 0; i < empty.length; i += 1) empty[i] = m[i] ? 0 : 1;
+    const depth = distanceTransform(empty, w, h);
+    let sum = 0;
+    let count = 0;
+    for (let i = 0; i < m.length; i += 1) {
+      if (m[i]) {
+        sum += depth[i];
+        count += 1;
+      }
+    }
+    return { halfWidth: count > 0 ? sum / count : 1, pathPixels: count };
+  };
+
+  // Labels printed on a path leave holes no wider than the path itself:
+  // fill them (lawns between paths are far wider and stay open).
+  const { halfWidth: firstHalfWidth } = halfWidthOf(mask);
+  const gaps = new Uint8Array(w * h);
+  for (let i = 0; i < gaps.length; i += 1) gaps[i] = mask[i] ? 0 : 1;
+  const { labels: gapLabels, components: gapComponents } = labelComponents(gaps, w, h);
+  const fill = new Set(gapComponents
+    .filter((c) => !c.touchesBorder
+      && Math.min(c.maxX - c.minX + 1, c.maxY - c.minY + 1) <= firstHalfWidth * 3)
+    .map((c) => c.id));
+  if (fill.size > 0) {
+    for (let i = 0; i < mask.length; i += 1) if (fill.has(gapLabels[i])) mask[i] = 1;
+  }
+
+  const { halfWidth, pathPixels } = halfWidthOf(mask);
+
+  const skeleton = thin(mask, w, h);
+  const raw = skeletonToGraph(skeleton, w, h);
+  const pruned = pruneGraph(raw, Math.max(6, halfWidth * 4));
+  const segments = subdivideAtBends(pruned, Math.max(1.5, halfWidth * 0.6));
+  const merged = mergeCloseNodes(segments, Math.max(3, halfWidth * 1.5));
+
+  return {
+    walkways: {
+      nodes: merged.nodes.map((node) => ({ x: toPlan(node.x), y: toPlan(node.y) })),
+      edges: merged.edges,
+    },
+    rooms: [],
+    entrances: [],
+    stats: {
+      mode: 'pathColor',
+      factor,
+      scanWidth: w,
+      scanHeight: h,
+      pathShare: pathPixels / (w * h),
+      corridorHalfWidth: Math.round(halfWidth * factor),
+      doorGap: Math.round(halfWidth * factor * 2),
+      corridorRegions: 0,
+      roomRegions: 0,
       ms: Date.now() - started,
     },
   };

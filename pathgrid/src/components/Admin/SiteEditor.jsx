@@ -235,8 +235,11 @@ function SiteEdgePanel({
  */
 export default function SiteEditor() {
   const {
-    buildings, buildingId, mode, listCampuses, saveCampus, loadBuilding, getFloorPlan, saveSitePlan, removeSitePlan, saveSiteScale,
+    buildings: editableBuildings, allBuildings, buildingId, mode, listCampuses, saveCampus, loadBuilding, getFloorPlan,
+    saveSitePlan, removeSitePlan, saveSiteScale, canEdit,
   } = useAdminData();
+  // Campus members may be edited by others: names come from every building.
+  const buildings = allBuildings ?? editableBuildings;
   const [searchParams] = useSearchParams();
   const [campus, setCampus] = useState(undefined);
   const [allCampuses, setAllCampuses] = useState([]);
@@ -379,7 +382,7 @@ export default function SiteEditor() {
     try {
       await saveCampus({ ...campus, site_topology: topology });
       await reload();
-      setState({ status: 'done', message: `Site map saved${mode === 'demo' ? ' (demo session only)' : ''}.` });
+      setState({ status: 'done', message: `Campus map saved${mode === 'demo' ? ' (demo session only)' : ''}.` });
     } catch (error) {
       setState({ status: 'error', message: errorText(error) });
     } finally {
@@ -398,22 +401,36 @@ export default function SiteEditor() {
     return (
       <div role="status" className="flex items-center gap-2 text-slate-700">
         <LoaderCircle aria-hidden="true" className="h-5 w-5 animate-spin" />
-        Loading the site map…
+        Loading the campus map…
       </div>
     );
   }
   if (campus === null) {
     return (
       <div className="max-w-3xl">
-        <PageHeader title="Site map" description="The outdoor map of a campus." />
+        <PageHeader title="Campus map" description="The map of a campus: its buildings and the outdoor paths between them." />
         {state.status === 'error' && <ErrorNotice message={state.message} />}
         <Card>
-          <p className="text-sm text-slate-700">Create a campus first, then come back to draw its site map.</p>
+          <p className="text-sm text-slate-700">Create a campus first, then come back to add its campus map.</p>
           <Link to="/admin/campus" className={`${BUTTON.secondary} mt-4`}>
             <ArrowLeft aria-hidden="true" className="h-4 w-4" />
             Go to Campus
           </Link>
         </Card>
+      </div>
+    );
+  }
+
+  // Editors may only change campuses that list them (the rules enforce it too).
+  if (canEdit && !canEdit(campus)) {
+    return (
+      <div className="max-w-3xl">
+        <PageHeader title={`Campus map · ${campus.campus_name}`} />
+        <ErrorNotice message={`Only super admins and the editors of ${campus.campus_name} can change its campus map. Ask a super admin to add you as an editor.`} />
+        <Link to="/admin/campus" className={`${BUTTON.secondary} mt-4`}>
+          <ArrowLeft aria-hidden="true" className="h-4 w-4" />
+          Go to Campus
+        </Link>
       </div>
     );
   }
@@ -426,7 +443,7 @@ export default function SiteEditor() {
   return (
     <div className="flex flex-col">
       <PageHeader
-        title={`Site map · ${campus.campus_name}`}
+        title={`Campus map · ${campus.campus_name}`}
         description="Outdoor paths between buildings. Building doors link the paths to each building's entrance."
         actions={(
           <>
@@ -439,7 +456,7 @@ export default function SiteEditor() {
             </button>
             <button type="button" onClick={save} disabled={!dirty || busy || validation.errors.length > 0} className={BUTTON.primary}>
               {busy ? <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" /> : <Save aria-hidden="true" className="h-4 w-4" />}
-              Save site map
+              Save campus map
             </button>
           </>
         )}
@@ -502,14 +519,14 @@ export default function SiteEditor() {
             connectSourceId={connectSourceId}
             cursor={TOOLS.find((t) => t.id === tool)?.cursor}
             onCanvasClick={handleCanvasClick}
-            ariaLabel={`Editable site map: ${topology.nodes.length} points and ${topology.edges.length} paths.`}
+            ariaLabel={`Editable campus map: ${topology.nodes.length} points and ${topology.edges.length} paths.`}
           />
         </div>
 
         <div className="space-y-4 xl:max-h-[calc(100dvh-18rem)] xl:overflow-y-auto xl:pr-1">
           {validation.errors.length > 0 && (
             <div role="alert" className="rounded-lg border-2 border-red-700 bg-red-50 p-4 text-sm text-red-900">
-              <p className="mb-2 font-semibold">The site map can&apos;t be saved yet:</p>
+              <p className="mb-2 font-semibold">The campus map can&apos;t be saved yet:</p>
               <ul className="list-disc space-y-1 pl-5">{validation.errors.map((e) => <li key={e}>{e}</li>)}</ul>
             </div>
           )}
@@ -530,8 +547,8 @@ export default function SiteEditor() {
               points={measurePoints}
               unitsPerMeter={unitsPerMeter}
               dirty={dirty}
-              subject="the site map"
-              scope="the site map"
+              subject="the campus map"
+              scope="the campus map"
               onClear={() => setMeasurePoints([])}
               onBusyChange={setBusy}
               onSetScale={(upm) => afterWrite(() => saveSiteScale(campus.campus_id, upm))}
@@ -539,8 +556,12 @@ export default function SiteEditor() {
           )}
 
           <FloorPlanPanel
-            title="Site plan"
-            subject="the site map"
+            title="Campus map"
+            subject="the campus"
+            noun="campus map"
+            uploadLabel="Upload campus map"
+            readyText="The campus map is uploaded"
+            emptyText="Upload the campus map: one picture (PDF, PNG, JPEG or WebP) showing all the buildings and the paths between them. Then scan or draw the paths and mark each building’s doors."
             floorSaved
             floorPlanUrl={campus.site_plan_image_url ?? ''}
             planStatus={plan.status}
@@ -567,6 +588,9 @@ export default function SiteEditor() {
               unitsPerMeter={unitsPerMeter}
               isScaleSet={Number.isFinite(campus.site_units_per_meter)}
               kinds={['walkways']}
+              pathStyles
+              defaultPathStyle="colour"
+              scanLabel="Scan for paths"
               onPreview={setScanDraft}
               onAccept={(draft) => {
                 dispatch({ type: 'applyDraft', ...draft });

@@ -1,4 +1,6 @@
-import { useId, useMemo, useState } from 'react';
+import {
+  useEffect, useId, useMemo, useRef, useState,
+} from 'react';
 import {
   Check, LoaderCircle, ScanLine, X,
 } from 'lucide-react';
@@ -9,6 +11,10 @@ const DEFAULT_DOOR_METERS = 1;
 const DEFAULT_DOOR_PERCENT = 1.2;
 const DEFAULT_CORRIDOR_ASPECT = 3;
 const DEFAULT_THRESHOLD = 160;
+const DEFAULT_COLOR_TOLERANCE = 16;
+
+const rgb = (color) => `rgb(${color.join(', ')})`;
+const sameColor = (a, b) => Boolean(a && b) && a.every((v, i) => v === b[i]);
 
 const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
@@ -16,7 +22,9 @@ const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one :
 export const describeDraft = (summary, stats) => {
   const parts = [];
   if (summary.walkwayPoints > 0) {
-    parts.push(`${plural(summary.walkwayPoints, 'walkway point')} in ${plural(stats.corridorRegions, 'corridor area')}`);
+    parts.push(stats.mode === 'pathColor'
+      ? plural(summary.walkwayPoints, 'path point')
+      : `${plural(summary.walkwayPoints, 'walkway point')} in ${plural(stats.corridorRegions, 'corridor area')}`);
   }
   if (summary.rooms > 0) {
     const named = summary.namedRooms ?? 0;
@@ -73,10 +81,44 @@ export default function ScanPanel({
   disabled = false,
   // Which things the scan may find (the site map editor only uses walkways).
   kinds = ['walkways', 'rooms', 'entrances'],
+  // Campus maps: offer "paths drawn as coloured lines" (and start with it).
+  pathStyles = false,
+  defaultPathStyle = 'walls',
+  scanLabel = 'Scan floor plan',
 }) {
   const ids = {
     door: useId(), aspect: useId(), threshold: useId(), auto: useId(), replace: useId(), find: useId(),
+    style: useId(), tolerance: useId(),
   };
+  const [pathStyle, setPathStyle] = useState(pathStyles ? defaultPathStyle : 'walls');
+  const colorMode = pathStyle === 'colour';
+  const [palette, setPalette] = useState({ src: '', status: 'idle', colors: [] });
+  const [pathColor, setPathColor] = useState(null);
+  const [colorTolerance, setColorTolerance] = useState(DEFAULT_COLOR_TOLERANCE);
+
+  // The plan's main colours, read once per plan image, for picking the path
+  // colour. (Not keyed on `palette` itself: setting "loading" must not
+  // re-run and cancel the request it just started.)
+  const paletteSrcRef = useRef('');
+  useEffect(() => {
+    if (!colorMode || !planSrc || paletteSrcRef.current === planSrc) return undefined;
+    let cancelled = false;
+    paletteSrcRef.current = planSrc;
+    setPalette({ src: planSrc, status: 'loading', colors: [] });
+    import('../../services/planScanClient')
+      .then(({ readPlanColors }) => readPlanColors(planSrc))
+      .then((colors) => {
+        if (!cancelled) setPalette({ src: planSrc, status: 'ready', colors });
+      })
+      .catch(() => {
+        if (!cancelled) setPalette({ src: planSrc, status: 'error', colors: [] });
+      });
+    return () => {
+      cancelled = true;
+      // Allow a retry if this request is abandoned (e.g. the panel re-renders with another plan).
+      if (paletteSrcRef.current === planSrc) paletteSrcRef.current = '';
+    };
+  }, [colorMode, planSrc]);
   const [include, setInclude] = useState({
     walkways: kinds.includes('walkways'), rooms: kinds.includes('rooms'), entrances: kinds.includes('entrances'),
   });
@@ -91,13 +133,16 @@ export default function ScanPanel({
   const [scannedWith, setScannedWith] = useState('');
 
   const existingCorridors = useMemo(() => corridorNodeIds(topology), [topology]);
-  const options = useMemo(() => ({
-    ...(isScaleSet ? { doorGap: doorMeters * unitsPerMeter } : { doorGapRatio: doorPercent / 100 }),
-    corridorAspect,
-    threshold: autoThreshold ? null : threshold,
-  }), [isScaleSet, doorMeters, unitsPerMeter, doorPercent, corridorAspect, autoThreshold, threshold]);
+  const options = useMemo(() => (colorMode
+    ? { pathColor, pathTolerance: colorTolerance }
+    : {
+      ...(isScaleSet ? { doorGap: doorMeters * unitsPerMeter } : { doorGapRatio: doorPercent / 100 }),
+      corridorAspect,
+      threshold: autoThreshold ? null : threshold,
+    }), [colorMode, pathColor, colorTolerance, isScaleSet, doorMeters, unitsPerMeter, doorPercent, corridorAspect, autoThreshold, threshold]);
   const optionsKey = JSON.stringify({ options, replace, include });
   const nothingSelected = !include.walkways && !include.rooms && !include.entrances;
+  const needsColor = colorMode && !pathColor;
   const stale = draft !== null && scannedWith !== optionsKey;
 
   const clearDraft = () => {
@@ -132,7 +177,9 @@ export default function ScanPanel({
           : '';
         setState({
           status: 'empty',
-          message: `Nothing new was found.${skipped} Try a different door gap (it must be narrower than the corridors) or a lower corridor shape value, or set the wall darkness manually. Walls must be lines darker than the floor around them.`,
+          message: colorMode
+            ? 'No paths in that colour were found. Pick another colour, or allow a looser colour match.'
+            : `Nothing new was found.${skipped} Try a different door gap (it must be narrower than the corridors) or a lower corridor shape value, or set the wall darkness manually. Walls must be lines darker than the floor around them.`,
         });
         return;
       }
@@ -167,78 +214,148 @@ export default function ScanPanel({
   const controlsDisabled = disabled || scanning;
 
   return (
-    <Card title="Scan floor plan" icon={ScanLine}>
+    <Card title={scanLabel} icon={ScanLine}>
       <div className="space-y-4 text-sm">
         <p className="text-slate-700">
-          Detect corridors, rooms with their doors, and entrances on the plan. You review the result before anything is added.
+          {kinds.length === 1 && kinds[0] === 'walkways'
+            ? 'Detect the paths on the map. You review the result before anything is added.'
+            : 'Detect corridors, rooms with their doors, and entrances on the plan. You review the result before anything is added.'}
         </p>
 
-        {isScaleSet ? (
-          <Slider
-            id={ids.door}
-            label="Widest door gap"
-            value={doorMeters}
-            display={`${doorMeters.toFixed(1)} m`}
-            min={0.5}
-            max={3}
-            step={0.1}
-            onChange={setDoorMeters}
-            disabled={controlsDisabled}
-            hint="Openings up to this width are treated as doors between rooms and corridors."
-          />
-        ) : (
-          <Slider
-            id={ids.door}
-            label="Widest door gap"
-            value={doorPercent}
-            display={`${doorPercent.toFixed(1)}% of plan`}
-            min={0.3}
-            max={5}
-            step={0.1}
-            onChange={setDoorPercent}
-            disabled={controlsDisabled}
-            hint="Calibrate the scale first to set this in metres."
-          />
+        {pathStyles && (
+          <fieldset>
+            <legend className="mb-1 font-medium text-slate-700">How are the paths drawn?</legend>
+            {[['colour', 'As coloured lines (most campus maps)'], ['walls', 'As corridors between walls (floor plans)']].map(([value, label]) => (
+              <label key={value} htmlFor={`${ids.style}-${value}`} className="flex items-center gap-2 text-slate-700">
+                <input
+                  id={`${ids.style}-${value}`}
+                  type="radio"
+                  name={ids.style}
+                  value={value}
+                  checked={pathStyle === value}
+                  onChange={() => setPathStyle(value)}
+                  disabled={controlsDisabled}
+                  className="h-4 w-4 accent-blue-700"
+                />
+                {label}
+              </label>
+            ))}
+          </fieldset>
         )}
-        <Slider
-          id={ids.aspect}
-          label="Corridor shape (length ÷ width)"
-          value={corridorAspect}
-          display={`≥ ${corridorAspect.toFixed(1)}`}
-          min={1.5}
-          max={8}
-          step={0.5}
-          onChange={setCorridorAspect}
-          disabled={controlsDisabled}
-          hint="Lower it if corridors are missed; raise it if long rooms are taken for corridors."
-        />
-        <div className="space-y-2">
-          <label htmlFor={ids.auto} className="flex items-center gap-2 font-medium text-slate-700">
-            <input
-              id={ids.auto}
-              type="checkbox"
-              checked={autoThreshold}
-              onChange={(event) => setAutoThreshold(event.target.checked)}
-              disabled={controlsDisabled}
-              className="h-4 w-4 accent-blue-700"
-            />
-            Detect wall darkness automatically
-          </label>
-          {!autoThreshold && (
+
+        {colorMode && (
+          <div className="space-y-3">
+            <fieldset>
+              <legend className="mb-1 font-medium text-slate-700">Path colour</legend>
+              {palette.status === 'loading' && <p className="text-slate-600">Reading the map’s colours…</p>}
+              {palette.status === 'error' && <p className="text-amber-800">The map’s colours could not be read.</p>}
+              {!planSrc && <p className="text-slate-600">Upload a campus map first.</p>}
+              {palette.status === 'ready' && (
+                <>
+                  <p className="mb-2 text-xs text-slate-500">Choose the colour the paths are drawn in.</p>
+                  <div className="flex flex-wrap gap-2">
+                    {palette.colors.map(({ color, share }) => (
+                      <button
+                        key={color.join(',')}
+                        type="button"
+                        onClick={() => setPathColor(color)}
+                        disabled={controlsDisabled}
+                        aria-pressed={sameColor(pathColor, color)}
+                        aria-label={`Path colour ${rgb(color)}, ${Math.round(share * 1000) / 10}% of the map`}
+                        title={`${Math.round(share * 1000) / 10}% of the map`}
+                        className={`h-9 w-9 rounded-lg border-2 ${sameColor(pathColor, color) ? 'border-blue-700 ring-2 ring-blue-300' : 'border-slate-300'}`}
+                        style={{ backgroundColor: rgb(color) }}
+                      />
+                    ))}
+                  </div>
+                </>
+              )}
+            </fieldset>
             <Slider
-              id={ids.threshold}
-              label="Wall darkness"
-              value={threshold}
-              display={`${threshold}`}
-              min={20}
-              max={240}
-              step={5}
-              onChange={setThreshold}
+              id={ids.tolerance}
+              label="Colour match"
+              value={colorTolerance}
+              display={colorTolerance <= 10 ? 'exact' : colorTolerance <= 24 ? 'close' : 'loose'}
+              min={4}
+              max={48}
+              step={2}
+              onChange={setColorTolerance}
               disabled={controlsDisabled}
-              hint="Pixels darker than this count as walls."
+              hint="Loosen it if parts of paths are missed; tighten it if labels or outlines are picked up."
             />
-          )}
-        </div>
+          </div>
+        )}
+
+        {!colorMode && (
+          <>
+            {isScaleSet ? (
+              <Slider
+                id={ids.door}
+                label="Widest door gap"
+                value={doorMeters}
+                display={`${doorMeters.toFixed(1)} m`}
+                min={0.5}
+                max={3}
+                step={0.1}
+                onChange={setDoorMeters}
+                disabled={controlsDisabled}
+                hint="Openings up to this width are treated as doors between rooms and corridors."
+              />
+            ) : (
+              <Slider
+                id={ids.door}
+                label="Widest door gap"
+                value={doorPercent}
+                display={`${doorPercent.toFixed(1)}% of plan`}
+                min={0.3}
+                max={5}
+                step={0.1}
+                onChange={setDoorPercent}
+                disabled={controlsDisabled}
+                hint="Calibrate the scale first to set this in metres."
+              />
+            )}
+            <Slider
+              id={ids.aspect}
+              label="Corridor shape (length ÷ width)"
+              value={corridorAspect}
+              display={`≥ ${corridorAspect.toFixed(1)}`}
+              min={1.5}
+              max={8}
+              step={0.5}
+              onChange={setCorridorAspect}
+              disabled={controlsDisabled}
+              hint="Lower it if corridors are missed; raise it if long rooms are taken for corridors."
+            />
+            <div className="space-y-2">
+              <label htmlFor={ids.auto} className="flex items-center gap-2 font-medium text-slate-700">
+                <input
+                  id={ids.auto}
+                  type="checkbox"
+                  checked={autoThreshold}
+                  onChange={(event) => setAutoThreshold(event.target.checked)}
+                  disabled={controlsDisabled}
+                  className="h-4 w-4 accent-blue-700"
+                />
+                Detect wall darkness automatically
+              </label>
+              {!autoThreshold && (
+                <Slider
+                  id={ids.threshold}
+                  label="Wall darkness"
+                  value={threshold}
+                  display={`${threshold}`}
+                  min={20}
+                  max={240}
+                  step={5}
+                  onChange={setThreshold}
+                  disabled={controlsDisabled}
+                  hint="Pixels darker than this count as walls."
+                />
+              )}
+            </div>
+          </>
+        )}
         {existingCorridors.length > 0 && (
           <label htmlFor={ids.replace} className="flex items-start gap-2 text-slate-700">
             <input
@@ -277,11 +394,11 @@ export default function ScanPanel({
           </div>
         </fieldset>
 
-        <button type="button" onClick={scan} disabled={controlsDisabled || !planSrc || nothingSelected} className={BUTTON.primary}>
+        <button type="button" onClick={scan} disabled={controlsDisabled || !planSrc || nothingSelected || needsColor} className={BUTTON.primary}>
           {scanning
             ? <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />
             : <ScanLine aria-hidden="true" className="h-4 w-4" />}
-          {scanning ? 'Scanning…' : draft ? 'Scan again' : 'Scan floor plan'}
+          {scanning ? 'Scanning…' : draft ? 'Scan again' : scanLabel}
         </button>
 
         {state.status === 'error' && <ErrorNotice message={state.message} />}

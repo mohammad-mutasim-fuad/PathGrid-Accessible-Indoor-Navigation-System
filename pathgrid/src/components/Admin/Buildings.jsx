@@ -262,7 +262,7 @@ function DeleteBuilding({ building, campus, onDone }) {
     <div className="mt-3 space-y-3 rounded-lg border-2 border-red-700 bg-red-50 p-3 text-sm text-red-950">
       <p className="font-semibold">{`Delete ${name}?`}</p>
       <p>
-        {`This permanently deletes all its floors, rooms, paths and floor plan images${campus ? `, and removes it from ${campus.campus_name} with its connections and site map doors` : ''}. QR codes for this building will stop working. This cannot be undone.`}
+        {`This permanently deletes all its floors, rooms, paths and floor plan images${campus ? `, and removes it from ${campus.campus_name} with its connections and campus map doors` : ''}. QR codes for this building will stop working. This cannot be undone.`}
       </p>
       <div>
         <label htmlFor={confirmId} className="mb-1 block font-medium">
