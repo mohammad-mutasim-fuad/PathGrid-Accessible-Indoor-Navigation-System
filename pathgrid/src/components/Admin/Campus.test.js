@@ -207,10 +207,13 @@ test('deleting a campus asks first', async () => {
   await settle();
 });
 
-test('a saved campus links to its site map editor', async () => {
+test('a saved campus shows its campus map status and links to it', async () => {
   await renderCampus();
   await createMainCampus();
-  expect(screen.getByRole('link', { name: 'Open site map editor' })).toHaveAttribute('href', '/admin/campus/site?campus=MAIN_CAMPUS');
+  expect(screen.getByRole('link', { name: 'Upload campus map' })).toHaveAttribute('href', '/admin/campus/site?campus=MAIN_CAMPUS');
+  const status = within(screen.getByRole('list', { name: 'Campus map status' }));
+  expect(status.getByText('○ No campus map uploaded yet')).toBeInTheDocument();
+  expect(status.getByText('○ No outdoor paths yet')).toBeInTheDocument();
   await settle();
 });
 

@@ -1,5 +1,6 @@
 import {
   blackTopHat,
+  dominantColors,
   distanceTransform,
   downsampleDarkest,
   findDoors,
@@ -12,6 +13,7 @@ import {
   removeSmallBlobs,
   removeSolidShapes,
   scanFloorPlan,
+  scanPathColor,
   simplifyPath,
   skeletonToGraph,
   thin,
@@ -468,5 +470,93 @@ describe('wayfinding-style plans', () => {
   test('without the line pass, grey walls on a grey fill are missed', () => {
     const result = scanFloorPlan(wayfindingPlan(), { doorGapRatio: 50 / 1400, lineContrast: 0 });
     expect(result.rooms.length).toBeLessThan(10);
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* Coloured paths (campus maps)                                               */
+/* ------------------------------------------------------------------------- */
+
+describe('campus maps with coloured paths', () => {
+  /** RGBA image filled with `color`, plus a rectangle painter. */
+  const makeColorImage = (width, height, color) => {
+    const data = new Uint8ClampedArray(width * height * 4);
+    const paint = (x0, y0, x1, y1, [r, g, b]) => {
+      for (let y = Math.max(0, y0); y < Math.min(height, y1); y += 1) {
+        for (let x = Math.max(0, x0); x < Math.min(width, x1); x += 1) {
+          const i = (y * width + x) * 4;
+          data[i] = r;
+          data[i + 1] = g;
+          data[i + 2] = b;
+          data[i + 3] = 255;
+        }
+      }
+    };
+    paint(0, 0, width, height, color);
+    return { data, width, height, paint };
+  };
+  const BACKGROUND = [185, 220, 236];
+  const BUILDING = [215, 216, 214];
+  const PATH = [133, 161, 177];
+
+  /**
+   * 1000 x 600 map: two buildings, a horizontal path (y 290-310) and a
+   * vertical path (x 490-510) crossing it, a white label printed on the
+   * horizontal path, and building outlines in a similar but darker colour.
+   */
+  const campusMap = () => {
+    const image = makeColorImage(1000, 600, BACKGROUND);
+    image.paint(100, 80, 400, 250, BUILDING);
+    image.paint(600, 350, 900, 520, BUILDING);
+    image.paint(100, 80, 400, 82, [110, 140, 160]); // building outline
+    image.paint(50, 290, 950, 310, PATH);
+    image.paint(490, 40, 510, 560, PATH);
+    image.paint(700, 296, 712, 304, [255, 255, 255]); // label on the path
+    return image;
+  };
+
+  test('dominantColors lists the main colours, most common first', () => {
+    const colors = dominantColors(campusMap(), 4);
+    expect(colors[0].color).toEqual(BACKGROUND);
+    expect(colors.map((c) => c.color)).toEqual(expect.arrayContaining([BUILDING, PATH]));
+    expect(colors[0].share).toBeGreaterThan(0.5);
+    colors.slice(1).forEach((c, i) => expect(c.share).toBeLessThanOrEqual(colors[i].share));
+  });
+
+  test('traces the paths of the chosen colour as one connected network', () => {
+    const result = scanFloorPlan(campusMap(), { pathColor: PATH });
+    expect(result.stats.mode).toBe('pathColor');
+    expect(result.rooms).toEqual([]);
+    const { nodes, edges } = result.walkways;
+    expect(components(nodes.length, edges)).toBe(1);
+    const xs = nodes.map((n) => n.x);
+    const ys = nodes.map((n) => n.y);
+    expect(Math.min(...xs)).toBeLessThan(120);
+    expect(Math.max(...xs)).toBeGreaterThan(880);
+    expect(Math.min(...ys)).toBeLessThan(110);
+    expect(Math.max(...ys)).toBeGreaterThan(490);
+    // Every point lies on one of the two paths (within a few pixels of its centre).
+    nodes.forEach((n) => expect(Math.abs(n.y - 300) <= 6 || Math.abs(n.x - 500) <= 6).toBe(true));
+  });
+
+  test('outlines in a different shade and labels on the path do not break it', () => {
+    const { walkways } = scanPathColor(campusMap(), { pathColor: PATH, pathTolerance: 14 });
+    expect(walkways.nodes.every((n) => !(n.y < 90 && n.x > 100 && n.x < 400))).toBe(true);
+    expect(components(walkways.nodes.length, walkways.edges)).toBe(1);
+  });
+
+  test('near-identical shades (compression) are one swatch, with their shares added', () => {
+    const image = makeColorImage(100, 100, BACKGROUND);
+    image.paint(0, 0, 100, 20, PATH);
+    image.paint(0, 20, 100, 30, [137, 169, 181]); // a compression shade of PATH
+    const colors = dominantColors(image, 8);
+    expect(colors).toHaveLength(2);
+    expect(colors[1].color).toEqual(PATH);
+    expect(colors[1].share).toBeCloseTo(0.3);
+  });
+
+  test('a colour that is not on the map finds nothing', () => {
+    expect(scanPathColor(campusMap(), { pathColor: [255, 0, 0] }).walkways.nodes).toEqual([]);
+    expect(() => scanPathColor({ data: new Uint8ClampedArray(4), width: 0, height: 1 }, { pathColor: PATH })).toThrow(TypeError);
   });
 });

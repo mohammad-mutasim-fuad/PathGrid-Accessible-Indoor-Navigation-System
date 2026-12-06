@@ -168,7 +168,7 @@ export function validateSite(campus, { nodesByBuilding = null, buildingNames = n
   const topology = campus?.site_topology;
   if (!topology) return { errors, warnings };
   const nameOf = (id) => buildingNames.get(id) ?? id;
-  validateTopology(topology).errors.forEach((message) => errors.push(`Site map: ${message}`));
+  validateTopology(topology).errors.forEach((message) => errors.push(`Campus map: ${message}`));
   if (errors.length > 0) return { errors, warnings };
 
   const members = new Set(campus.building_ids ?? []);
@@ -176,24 +176,24 @@ export function validateSite(campus, { nodesByBuilding = null, buildingNames = n
   topology.nodes.forEach((node) => {
     const label = node.name ?? node.id;
     if (!SITE_NODE_TYPES.includes(node.type)) {
-      errors.push(`Site map: "${label}" must be a path point or a building door.`);
+      errors.push(`Campus map: "${label}" must be a path point or a building door.`);
       return;
     }
     if (node.type !== 'entrance') return;
     if (!node.building_id || !node.node_id) {
-      errors.push(`Site map: the building door "${label}" needs a building and one of its entrances.`);
+      errors.push(`Campus map: the building door "${label}" needs a building and one of its entrances.`);
     } else if (!members.has(node.building_id)) {
-      errors.push(`Site map: "${label}" leads into ${nameOf(node.building_id)}, which is not part of this campus.`);
+      errors.push(`Campus map: "${label}" leads into ${nameOf(node.building_id)}, which is not part of this campus.`);
     } else {
       withDoor.add(node.building_id);
       if (nodesByBuilding?.has(node.building_id) && !nodesByBuilding.get(node.building_id).has(node.node_id)) {
-        warnings.push(`Site map: "${label}" points at "${node.node_id}", which no longer exists in ${nameOf(node.building_id)}.`);
+        warnings.push(`Campus map: "${label}" points at "${node.node_id}", which no longer exists in ${nameOf(node.building_id)}.`);
       }
     }
   });
   if (topology.nodes.length > 0) {
     members.forEach((id) => {
-      if (!withDoor.has(id)) warnings.push(`Site map: ${nameOf(id)} has no door on the site map yet, so outdoor routes cannot reach it.`);
+      if (!withDoor.has(id)) warnings.push(`Campus map: ${nameOf(id)} has no door on the campus map yet, so outdoor routes cannot reach it.`);
     });
   }
   return { errors, warnings };

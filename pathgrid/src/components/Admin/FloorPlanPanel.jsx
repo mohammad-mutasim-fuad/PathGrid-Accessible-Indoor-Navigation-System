@@ -40,6 +40,11 @@ export default function FloorPlanPanel({
   onUpload,
   onRemove,
   title = 'Floor plan',
+  // Wording for other kinds of plan (the campus map); defaults read "floor plan".
+  noun = 'plan',
+  uploadLabel = 'Upload floor plan',
+  readyText,
+  emptyText,
   // Injectable PDF opener (tests); defaults to services/pdfPlanImport.
   openPdf,
 }) {
@@ -89,7 +94,7 @@ export default function FloorPlanPanel({
     }
     if (hasPlan
       // eslint-disable-next-line no-alert
-      && !window.confirm(`Replace the plan of ${what}? Nodes keep their current positions.`)) {
+      && !window.confirm(`Replace the ${noun} of ${what}? Nodes keep their current positions.`)) {
       return;
     }
     if (pdf) {
@@ -121,7 +126,7 @@ export default function FloorPlanPanel({
 
   const handleRemove = async () => {
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Remove the plan image from ${what}? Nodes and connections are not affected.`)) return;
+    if (!window.confirm(`Remove the ${noun} image from ${what}? Nodes and connections are not affected.`)) return;
     await run('removing', async () => {
       await remove();
       setState({ status: 'done', message: `Plan removed from ${what}.` });
@@ -140,8 +145,8 @@ export default function FloorPlanPanel({
         <p className="text-slate-700">
           {hasPlan && planStatus === 'loading' && 'Loading the floor plan…'}
           {hasPlan && planStatus === 'error' && 'The floor plan image could not be loaded.'}
-          {hasPlan && planStatus === 'ready' && `${what} has a plan${isStoredPlan ? '' : ' (external image link)'}.`}
-          {!hasPlan && `Upload a PDF, PNG, JPEG or WebP plan of ${what} to trace on top of it. PDFs keep their room names.`}
+          {hasPlan && planStatus === 'ready' && `${readyText ?? `${what} has a plan`}${isStoredPlan ? '' : ' (external image link)'}.`}
+          {!hasPlan && (emptyText ?? `Upload a PDF, PNG, JPEG or WebP plan of ${what} to trace on top of it. PDFs keep their room names.`)}
         </p>
 
         <input
@@ -170,7 +175,7 @@ export default function FloorPlanPanel({
             {busy && state.status !== 'removing'
               ? <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" />
               : <ImageUp aria-hidden="true" className="h-4 w-4" />}
-            {busy && state.status !== 'removing' ? busyLabel : hasPlan ? 'Replace plan' : 'Upload floor plan'}
+            {busy && state.status !== 'removing' ? busyLabel : hasPlan ? `Replace ${noun}` : uploadLabel}
           </button>
           {hasPlan && (
             <button

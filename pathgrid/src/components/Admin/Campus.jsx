@@ -195,6 +195,33 @@ function AddConnectionForm({
   );
 }
 
+/** Where the campus map stands (uploaded, paths, doors) and the way to it. */
+function CampusMapCard({ saved }) {
+  const hasMap = Boolean(saved?.site_plan_image_url);
+  const nodes = saved?.site_topology?.nodes ?? [];
+  const doors = nodes.filter((n) => n.type === 'entrance').length;
+  return (
+    <Card title="Campus map" icon={MapIcon}>
+      <ul aria-label="Campus map status" className="space-y-1 text-sm text-slate-700">
+        <li>{hasMap ? '✓ Campus map uploaded' : '○ No campus map uploaded yet'}</li>
+        <li>{nodes.length > 0 ? `✓ Outdoor paths drawn (${nodes.length} points)` : '○ No outdoor paths yet'}</li>
+        <li>{doors > 0 ? `✓ ${doors} building door${doors === 1 ? '' : 's'} marked` : '○ No building doors marked yet'}</li>
+      </ul>
+      <p className="mt-3 text-sm text-slate-600">
+        Upload one map of the whole campus (PDF or image), then scan or draw the outdoor paths and mark where they meet each building. Routes between buildings then follow the paths and are shown on the map.
+      </p>
+      {saved ? (
+        <Link to={`/admin/campus/site?campus=${encodeURIComponent(saved.campus_id)}`} className={`${BUTTON.primary} mt-4`}>
+          <MapIcon aria-hidden="true" className="h-4 w-4" />
+          {hasMap ? 'Open the campus map' : 'Upload campus map'}
+        </Link>
+      ) : (
+        <p className="mt-2 text-xs text-slate-500">Save the campus first.</p>
+      )}
+    </Card>
+  );
+}
+
 /**
  * /admin/campus (roadmap step 6a): create a campus, choose its buildings and
  * list the walking connections between them. Campus-wide routing (step 7)
@@ -510,21 +537,7 @@ export default function Campus() {
               </ul>
             </Card>
 
-            <Card title="Site map" icon={MapIcon}>
-              <p className="text-sm text-slate-700">
-                {draft.site_topology?.nodes?.length
-                  ? `Outdoor paths: ${draft.site_topology.nodes.length} points. Routes between buildings follow them and are drawn on the site plan.`
-                  : 'Draw the outdoor paths between buildings on a site plan, so routes show the walk outside on a map. Connections below work too.'}
-              </p>
-              {saved ? (
-                <Link to={`/admin/campus/site?campus=${encodeURIComponent(saved.campus_id)}`} className={`${BUTTON.secondary} mt-4`}>
-                  <MapIcon aria-hidden="true" className="h-4 w-4" />
-                  Open site map editor
-                </Link>
-              ) : (
-                <p className="mt-2 text-xs text-slate-500">Save the campus first.</p>
-              )}
-            </Card>
+            <CampusMapCard saved={saved} />
 
             <Card title={`Connections (${draft.connections.length})`} icon={Route}>
               <p className="mb-4 text-sm text-slate-700">
