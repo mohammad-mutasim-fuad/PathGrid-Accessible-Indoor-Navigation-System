@@ -43,6 +43,9 @@ import {
   newBuildingDocuments, removeBuildingFromCampus, validateBuildingDetails, validateNewBuilding,
 } from './buildingService';
 import {
+  normalizeEmail, roleLabel, ROLES, validateNewAdmin,
+} from './adminRoles';
+import {
   MAX_UNITS_PER_METER, MIN_UNITS_PER_METER, rescaleTopology,
 } from './distance';
 import mockMapData from '../data/mockMapData.json';
@@ -97,6 +100,8 @@ export const describeFirestoreError = (error) => {
 /* Repositories                                                               */
 /* ------------------------------------------------------------------------- */
 
+const adminUsers = () => import('./adminUsersService');
+
 export const liveAdminRepository = Object.freeze({
   mode: 'live',
   listBuildings: async () => normalizeBuildingList(await listBuildings()),
@@ -140,6 +145,17 @@ export const liveAdminRepository = Object.freeze({
   saveSitePlan: (campusId, plan) => saveSitePlan(campusId, plan),
   removeSitePlan: (campusId) => removeSitePlan(campusId),
   saveSiteScale: (campusId, unitsPerMeter) => saveSiteScale(campusId, unitsPerMeter),
+  /* Admins, roles and activity (super admins). Loaded on first use so
+     Firebase Auth stays out of the public map bundle. */
+  listAdmins: async () => (await adminUsers()).listAdmins(),
+  listInvites: async () => (await adminUsers()).listInvites(),
+  addAdmin: async (input, actor) => (await adminUsers()).addAdmin(input, actor),
+  updateAdminRole: async (admin, role) => (await adminUsers()).updateAdminRole(admin, role),
+  removeAdmin: async (admin) => (await adminUsers()).removeAdmin(admin),
+  cancelInvite: async (email) => (await adminUsers()).cancelInvite(email),
+  setBuildingEditors: async (buildingId, editors) => (await adminUsers()).setBuildingEditors(buildingId, editors),
+  setCampusEditors: async (campusId, editors) => (await adminUsers()).setCampusEditors(campusId, editors),
+  listActivity: async () => (await adminUsers()).listActivity(),
 });
 
 /**
@@ -149,6 +165,16 @@ export const liveAdminRepository = Object.freeze({
 export const createDemoAdminRepository = (seed = mockMapData) => {
   const store = clone(seed);
   store.campuses = store.campuses ?? [];
+  // Admins, invitations and the activity log, like the live collections.
+  const admins = clone(seed.admins ?? [{ uid: 'demo-admin', email: 'demo@pathgrid.local', role: 'super' }]);
+  let invites = [];
+  const activity = [];
+  let adminCounter = 0;
+  const log = (action, target, summary) => {
+    activity.unshift({
+      id: `A${activity.length + 1}`, uid: 'demo-admin', email: 'demo@pathgrid.local', action, target, summary, at: new Date(),
+    });
+  };
   // Floor plan documents by id, like the live `floor_plans` collection.
   const plans = new Map();
   // Site plans by campus id, like `site_plans`.
@@ -243,6 +269,7 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
       store.buildings.push(building);
       store.floors.push(...floors);
       touch(building);
+      log('building.create', building.building_id, `Created ${building.building_name} with ${floors.length} floor${floors.length === 1 ? '' : 's'}`);
       return { building_id: building.building_id, floors: floors.map((floor) => floor.floor_number) };
     },
     /** Mirrors dbService.updateBuildingDetails in memory. */
@@ -253,6 +280,7 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
       building.building_name = changes.building_name.trim();
       if (Number.isInteger(changes.default_floor)) building.default_floor = changes.default_floor;
       touch(building);
+      log('building.update', buildingId, `Renamed to ${building.building_name}`);
     },
     /** Mirrors dbService.deleteBuilding in memory. */
     deleteBuilding: async (buildingId) => {
@@ -270,6 +298,7 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
         });
         return { ...result.campus, isMapUpdated: true, last_updated_timestamp: new Date().toISOString() };
       });
+      log('building.delete', buildingId, `Deleted the building and its ${floors.length} floor${floors.length === 1 ? '' : 's'}`);
       return { deletedFloors: floors.length, campuses };
     },
     /** Mirrors dbService.addFloor in memory. */
@@ -385,15 +414,70 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
         building_ids: clone(campus.building_ids),
         connections: clone(campus.connections),
         ...Object.fromEntries(SITE_FIELDS.filter((f) => campus[f] !== undefined).map((f) => [f, clone(campus[f])])),
+        ...(campus.editors !== undefined ? { editors: clone(campus.editors) } : {}),
         isMapUpdated: true,
         last_updated_timestamp: new Date().toISOString(),
       };
       store.campuses = [...store.campuses.filter((c) => c.campus_id !== campus.campus_id), saved];
+      log('campus.save', saved.campus_id, `Saved campus ${saved.campus_name}`);
     },
     deleteCampus: async (campusId) => {
       store.campuses = store.campuses.filter((c) => c.campus_id !== campusId);
       sitePlans.delete(campusId);
+      log('campus.delete', campusId, 'Deleted the campus and its site plan');
     },
+    /* Admins, roles and activity: mirror adminUsersService in memory. */
+    listAdmins: async () => clone(admins),
+    listInvites: async () => clone(invites),
+    addAdmin: async ({ email, role }, actor) => {
+      const normalized = normalizeEmail(email);
+      const errors = validateNewAdmin({ email: normalized, role }, { admins, invites });
+      if (errors.length > 0) throw new Error(errors.join(' '));
+      // Demo convention: addresses at "existing.test" already have an account.
+      if (normalized.endsWith('@existing.test')) {
+        invites = [...invites, {
+          email: normalized, role, invited_by: normalizeEmail(actor?.email), invited_at: new Date().toISOString(),
+        }];
+        log('admin.invite', normalized, `Invited as ${roleLabel(role)}`);
+        return { status: 'invited', email: normalized };
+      }
+      adminCounter += 1;
+      const uid = `demo-user-${adminCounter}`;
+      admins.push({
+        uid, email: normalized, role, added_by: normalizeEmail(actor?.email), added_at: new Date().toISOString(),
+      });
+      log('admin.add', normalized, `Added as ${roleLabel(role)}`);
+      return { status: 'created', email: normalized, uid };
+    },
+    updateAdminRole: async (admin, role) => {
+      if (!ROLES.includes(role)) throw new TypeError(`Unknown role "${role}".`);
+      const entry = admins.find((a) => a.uid === admin.uid);
+      if (!entry) throw new Error(`${admin.email} is no longer an admin.`);
+      if (entry.uid === 'demo-admin' && role !== 'super') throw new Error('You cannot change your own role.');
+      entry.role = role;
+      log('admin.role', entry.email, `Role changed to ${roleLabel(role)}`);
+    },
+    removeAdmin: async (admin) => {
+      if (admin.uid === 'demo-admin') throw new Error('You cannot remove yourself.');
+      const index = admins.findIndex((a) => a.uid === admin.uid);
+      if (index >= 0) admins.splice(index, 1);
+      log('admin.remove', admin.email, 'Admin access removed');
+    },
+    cancelInvite: async (email) => {
+      invites = invites.filter((invite) => invite.email !== normalizeEmail(email));
+      log('admin.invite.cancel', normalizeEmail(email), 'Invitation cancelled');
+    },
+    setBuildingEditors: async (buildingId, editors) => {
+      const building = findBuilding(buildingId);
+      building.editors = [...new Set(editors)];
+      log('building.editors', buildingId, `Editors set (${building.editors.length})`);
+    },
+    setCampusEditors: async (campusId, editors) => {
+      const campus = findCampus(campusId);
+      campus.editors = [...new Set(editors)];
+      log('campus.editors', campusId, `Editors set (${campus.editors.length})`);
+    },
+    listActivity: async () => activity.map((entry) => ({ ...entry })),
     /** Mirrors dbService.saveSitePlan in memory. */
     saveSitePlan: async (campusId, plan) => {
       const campus = findCampus(campusId);

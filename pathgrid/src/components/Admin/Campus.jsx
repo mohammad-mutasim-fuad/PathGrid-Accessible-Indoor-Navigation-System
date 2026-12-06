@@ -3,9 +3,10 @@ import {
 } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  Building2, LoaderCircle, Map as MapIcon, Plus, Route, Save, Trash, TriangleAlert, Waypoints,
+  Building2, LoaderCircle, Map as MapIcon, Plus, Route, Save, Trash, TriangleAlert, UsersRound, Waypoints,
 } from 'lucide-react';
 import { useAdminData } from './AdminDataContext';
+import EditorPicker from './EditorPicker';
 import {
   BUTTON, Card, ErrorNotice, INPUT, PageHeader,
 } from './AdminUi';
@@ -201,8 +202,19 @@ function AddConnectionForm({
  */
 export default function Campus() {
   const {
-    buildings, buildingId, mode, listCampuses, saveCampus, deleteCampus, loadBuilding,
+    buildings: editableBuildings, allBuildings, buildingId, mode, listCampuses, saveCampus, deleteCampus, loadBuilding,
+    isSuper, canEdit, listAdmins, setCampusEditors,
   } = useAdminData();
+  // Every building is shown (campus members may belong to other editors);
+  // editors can only add or remove buildings they edit themselves.
+  const buildings = allBuildings ?? editableBuildings;
+  const mayEdit = canEdit ?? (() => true);
+  const [admins, setAdmins] = useState([]);
+  const [editorDraft, setEditorDraft] = useState([]);
+  useEffect(() => {
+    if (!isSuper || !listAdmins) return;
+    listAdmins().then(setAdmins).catch(() => setAdmins([]));
+  }, [isSuper, listAdmins]);
   const campusSelectId = useId();
   const [campuses, setCampuses] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
@@ -219,7 +231,8 @@ export default function Campus() {
 
   const reload = useCallback(async (preferId) => {
     try {
-      const list = await listCampuses();
+      // Editors only see campuses that list them.
+      const list = (await listCampuses()).filter((c) => mayEdit(c));
       setCampuses(list);
       const chosen = list.find((c) => c.campus_id === preferId)
         ?? list.find((c) => c.building_ids.includes(buildingId))
@@ -227,11 +240,12 @@ export default function Campus() {
         ?? null;
       setSelectedId(chosen?.campus_id ?? null);
       setDraft(chosen ? clone(chosen) : null);
+      setEditorDraft(chosen?.editors ?? []);
     } catch (error) {
       setCampuses([]);
       setState({ status: 'error', message: `Could not load campuses. ${errorText(error)}` });
     }
-  }, [listCampuses, buildingId]);
+  }, [listCampuses, buildingId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { reload(); }, [reload]);
 
@@ -431,28 +445,64 @@ export default function Campus() {
                   <p className="flex h-10 items-center"><code className="rounded bg-slate-100 px-2 text-sm">{draft.campus_id}</code></p>
                 </div>
               </div>
-              <button type="button" onClick={remove} disabled={busy || !saved} className={`${BUTTON.secondary} mt-4 text-red-800 hover:bg-red-50`}>
-                <Trash aria-hidden="true" className="h-4 w-4" />
-                Delete campus
-              </button>
+              {isSuper && (
+                <button type="button" onClick={remove} disabled={busy || !saved} className={`${BUTTON.secondary} mt-4 text-red-800 hover:bg-red-50`}>
+                  <Trash aria-hidden="true" className="h-4 w-4" />
+                  Delete campus
+                </button>
+              )}
             </Card>
+
+            {isSuper && saved && (
+              <Card title="Editors" icon={UsersRound}>
+                <div className="space-y-3 text-sm">
+                  <EditorPicker
+                    editorAdmins={admins.filter((admin) => admin.role === 'editor')}
+                    value={editorDraft}
+                    onChange={setEditorDraft}
+                    disabled={busy}
+                    legend="Who may edit this campus besides super admins"
+                  />
+                  <button
+                    type="button"
+                    disabled={busy || JSON.stringify([...editorDraft].sort()) === JSON.stringify([...(saved.editors ?? [])].sort())}
+                    onClick={async () => {
+                      setState({ status: 'saving', message: '' });
+                      try {
+                        await setCampusEditors(saved.campus_id, editorDraft);
+                        await reload(saved.campus_id);
+                        setState({ status: 'done', message: `Editors of ${saved.campus_name} saved${demoNote}.` });
+                      } catch (error) {
+                        setState({ status: 'error', message: errorText(error) });
+                      }
+                    }}
+                    className={BUTTON.secondary}
+                  >
+                    Save editors
+                  </button>
+                </div>
+              </Card>
+            )}
 
             <Card title={`Buildings (${draft.building_ids.length})`} icon={Building2}>
               <ul aria-label="Campus buildings" className="space-y-2">
                 {buildings.map((b) => {
                   const other = otherCampusOf(b.building_id);
+                  const locked = !mayEdit(b);
+                  if (locked && !draft.building_ids.includes(b.building_id)) return null;
                   return (
                     <li key={b.building_id}>
                       <label className={`flex items-center gap-2 text-sm ${other ? 'text-slate-400' : 'text-slate-800'}`}>
                         <input
                           type="checkbox"
                           checked={draft.building_ids.includes(b.building_id)}
-                          disabled={Boolean(other) || busy}
+                          disabled={Boolean(other) || busy || locked}
                           onChange={(event) => toggleBuilding(b.building_id, event.target.checked)}
                           className="h-4 w-4 accent-blue-700"
                         />
                         <span className="font-medium">{b.building_name ?? b.building_id}</span>
                         {other && <span className="text-xs">{`(in ${other.campus_name})`}</span>}
+                        {locked && <span className="text-xs text-slate-500">(edited by others)</span>}
                       </label>
                     </li>
                   );

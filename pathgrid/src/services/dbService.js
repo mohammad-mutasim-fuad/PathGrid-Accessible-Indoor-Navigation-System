@@ -36,6 +36,7 @@ import { SITE_FIELDS, validateCampus } from './campusService';
 import {
   newBuildingDocuments, removeBuildingFromCampus, validateBuildingDetails, validateNewBuilding,
 } from './buildingService';
+import { logActivity } from './activityLog';
 import mockMapData from '../data/mockMapData.json';
 
 export { FLOOR_PLANS_COLLECTION };
@@ -191,7 +192,7 @@ export const loadCampusForBuilding = async (buildingId) => {
 };
 
 /** Fields a campus document may contain (mirrors firestore.rules). */
-const CAMPUS_FIELDS = ['campus_id', 'campus_name', 'building_ids', 'connections', ...SITE_FIELDS];
+const CAMPUS_FIELDS = ['campus_id', 'campus_name', 'building_ids', 'connections', 'editors', ...SITE_FIELDS];
 
 /**
  * Creates or replaces a campus after validation. `otherCampuses` lets the
@@ -208,6 +209,7 @@ export const saveCampus = async (campus, { otherCampuses = [] } = {}) => {
   data.campus_name = data.campus_name.trim();
   const batch = writeBatch(firestore);
   batch.set(doc(firestore, CAMPUSES_COLLECTION, campus.campus_id), { ...data, ...mapUpdatedFields() });
+  logActivity(batch, firestore, { action: 'campus.save', target: campus.campus_id, summary: `Saved campus ${data.campus_name}` });
   await batch.commit();
 };
 
@@ -218,6 +220,7 @@ export const deleteCampus = async (campusId) => {
   batch.delete(doc(firestore, CAMPUSES_COLLECTION, campusId));
   // Its site plan image goes with it (no-op when there is none).
   batch.delete(doc(firestore, SITE_PLANS_COLLECTION, campusId));
+  logActivity(batch, firestore, { action: 'campus.delete', target: campusId, summary: 'Deleted the campus and its site plan' });
   await batch.commit();
 };
 
@@ -257,6 +260,7 @@ export const saveSitePlan = async (campusId, plan) => {
       ...mapUpdatedFields(),
     };
     transaction.update(ref, changes);
+    logActivity(transaction, firestore, { action: 'site.plan.save', target: campusId, summary: `Uploaded the site plan (${plan.width} × ${plan.height} px)` });
     return { pointer, site_canvas_width: canvas.canvas_width, site_canvas_height: canvas.canvas_height };
   });
 };
@@ -268,6 +272,7 @@ export const removeSitePlan = async (campusId) => {
   const batch = writeBatch(firestore);
   batch.delete(doc(firestore, SITE_PLANS_COLLECTION, campusId));
   batch.update(doc(firestore, CAMPUSES_COLLECTION, campusId), { site_plan_image_url: '', ...mapUpdatedFields() });
+  logActivity(batch, firestore, { action: 'site.plan.remove', target: campusId, summary: 'Removed the site plan' });
   await batch.commit();
 };
 
@@ -293,6 +298,7 @@ export const saveSiteScale = async (campusId, unitsPerMeter) => {
       ...(campus.site_topology ? { site_topology: result.topology } : {}),
       ...mapUpdatedFields(),
     });
+    logActivity(transaction, firestore, { action: 'site.scale', target: campusId, summary: `Set the site scale to ${unitsPerMeter} units per metre` });
     return { unitsPerMeter, rescaled: result.rescaled, kept: result.kept };
   });
 };
@@ -453,6 +459,7 @@ export const createBuilding = async (input) => {
     }
     transaction.set(bRef, { ...building, ...mapUpdatedFields() });
     floors.forEach((floor) => transaction.set(floorRef(firestore, building.building_id, floor.floor_number), floor));
+    logActivity(transaction, firestore, { action: 'building.create', target: building.building_id, summary: `Created ${building.building_name} with ${floors.length} floor${floors.length === 1 ? '' : 's'}` });
     return { building_id: building.building_id, floors: floors.map((floor) => floor.floor_number) };
   });
 };
@@ -477,6 +484,7 @@ export const updateBuildingDetails = async (buildingId, changes) => {
   if (Number.isInteger(changes.default_floor)) update.default_floor = changes.default_floor;
   const batch = writeBatch(firestore);
   batch.update(buildingRef(firestore, buildingId), update);
+  logActivity(batch, firestore, { action: 'building.update', target: buildingId, summary: `Renamed to ${update.building_name}${update.default_floor !== undefined ? `, default floor ${update.default_floor}` : ''}` });
   await batch.commit();
 };
 
@@ -510,6 +518,7 @@ export const deleteBuilding = async (buildingId) => {
     return { campus_id: campus.campus_id, removedConnections, removedDoors };
   });
   batch.delete(buildingRef(firestore, buildingId));
+  logActivity(batch, firestore, { action: 'building.delete', target: buildingId, summary: `Deleted the building and its ${floorSnap.size} floor${floorSnap.size === 1 ? '' : 's'}` });
   await batch.commit();
   return { deletedFloors: floorSnap.size, campuses };
 };
@@ -560,6 +569,7 @@ export const saveFloorTopology = async (
     const batch = writeBatch(firestore);
     batch.set(floorRef(firestore, buildingId, floorNumber), currentFloor, { merge: true });
     batch.update(buildingRef(firestore, buildingId), mapUpdatedFields());
+    logActivity(batch, firestore, { action: 'floor.save', target: `${buildingId} · Floor ${floorNumber}`, summary: `Saved ${graphTopology.nodes.length} points and ${graphTopology.edges.length} connections` });
     await batch.commit();
     return;
   }
@@ -595,6 +605,7 @@ export const saveFloorTopology = async (
       transaction.update(refs[index], { graph_topology: topology });
     });
     transaction.update(buildingRef(firestore, buildingId), mapUpdatedFields());
+    logActivity(transaction, firestore, { action: 'floor.save', target: `${buildingId} · Floor ${floorNumber}`, summary: `Saved ${graphTopology.nodes.length} points and ${graphTopology.edges.length} connections, with links to Floor ${linkedFloorNumbers.join(', ')}` });
   });
 };
 
@@ -668,6 +679,7 @@ export const addFloor = async (buildingId) => {
       graph_topology: { nodes: [], edges: [] },
     });
     transaction.update(bRef, buildingChanges);
+    logActivity(transaction, firestore, { action: 'floor.add', target: `${buildingId} · Floor ${nextFloor}`, summary: 'Added a floor' });
     return nextFloor;
   });
 };
@@ -716,6 +728,7 @@ export const deleteFloor = async (buildingId, floorNumber) => {
     // A deleted floor's plan image goes with it (no-op when there is none).
     transaction.delete(doc(firestore, FLOOR_PLANS_COLLECTION, floorDocId(buildingId, floorNumber)));
     transaction.update(bRef, { ...plan.buildingChanges, ...mapUpdatedFields() });
+    logActivity(transaction, firestore, { action: 'floor.delete', target: `${buildingId} · Floor ${floorNumber}`, summary: 'Deleted the floor' });
     return {
       deletedFloor: floorNumber,
       remainingFloors: plan.remainingFloors,
@@ -795,6 +808,7 @@ export const saveFloorPlan = async (buildingId, floorNumber, plan) => {
     });
     transaction.update(floorRef(firestore, buildingId, floorNumber), { floor_plan_image_url: pointer });
     transaction.update(bRef, { ...canvas, ...mapUpdatedFields() });
+    logActivity(transaction, firestore, { action: 'floor.plan.save', target: `${buildingId} · Floor ${floorNumber}`, summary: `Uploaded a floor plan (${plan.width} × ${plan.height} px)` });
     return { pointer, ...canvas };
   });
 };
@@ -807,6 +821,7 @@ export const removeFloorPlan = async (buildingId, floorNumber) => {
   batch.delete(doc(firestore, FLOOR_PLANS_COLLECTION, floorDocId(buildingId, floorNumber)));
   batch.update(floorRef(firestore, buildingId, floorNumber), { floor_plan_image_url: '' });
   batch.update(buildingRef(firestore, buildingId), mapUpdatedFields());
+  logActivity(batch, firestore, { action: 'floor.plan.remove', target: `${buildingId} · Floor ${floorNumber}`, summary: 'Removed the floor plan' });
   await batch.commit();
 };
 
@@ -824,6 +839,7 @@ export const saveTransitionWeights = async (buildingId, weights) => {
     transition_weights: { elevator: weights.elevator, stairs: weights.stairs },
     ...mapUpdatedFields(),
   });
+  logActivity(batch, firestore, { action: 'building.floor_change_costs', target: buildingId, summary: `Set floor change costs: elevator ${weights.elevator} m, stairs ${weights.stairs} m` });
   await batch.commit();
 };
 
@@ -866,6 +882,7 @@ export const saveBuildingScale = async (buildingId, unitsPerMeter) => {
       if (result.rescaled > 0) transaction.update(snap.ref, { graph_topology: result.topology });
     });
     transaction.update(bRef, { units_per_meter: unitsPerMeter, ...mapUpdatedFields() });
+    logActivity(transaction, firestore, { action: 'building.scale', target: buildingId, summary: `Set the scale to ${unitsPerMeter} units per metre` });
     return { unitsPerMeter, rescaled, kept };
   });
 };
@@ -919,6 +936,7 @@ export const setElevatorOutOfService = async (buildingId, elevatorKey, outOfServ
       throw new Error(`No elevator "${elevatorKey}" found in building "${buildingId}".`);
     }
     transaction.update(bRef, mapUpdatedFields());
+    logActivity(transaction, firestore, { action: 'elevator.service', target: `${buildingId} · ${elevatorKey}`, summary: outOfService ? 'Marked the elevator out of service' : 'Put the elevator back in service' });
     return updatedCount;
   });
 };
@@ -957,6 +975,7 @@ export const setEdgeOutOfService = async (
 
     transaction.update(fRef, { graph_topology: { ...topology, edges } });
     transaction.update(buildingRef(firestore, buildingId), mapUpdatedFields());
+    logActivity(transaction, firestore, { action: 'path.service', target: `${buildingId} · Floor ${floorNumber}`, summary: `${outOfService ? 'Closed' : 'Reopened'} the path ${sourceId}–${targetId}` });
   });
 };
 
@@ -975,6 +994,7 @@ export const seedMockData = async () => {
   mockMapData.floors.forEach((floor) => {
     batch.set(floorRef(firestore, floor.building_id, floor.floor_number), floor);
   });
+  logActivity(batch, firestore, { action: 'sample.load', target: 'ENG_MAIN', summary: 'Loaded the sample building' });
   await batch.commit();
   return { buildings: mockMapData.buildings.length, floors: mockMapData.floors.length };
 };

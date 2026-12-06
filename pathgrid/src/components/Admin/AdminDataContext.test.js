@@ -8,7 +8,7 @@ import userEvent from '@testing-library/user-event';
 import { AdminDataProvider, ADMIN_LOAD_TIMEOUT_MS, useAdminData } from './AdminDataContext';
 import { liveAdminRepository } from '../../services/adminService';
 
-jest.mock('./AdminAuthContext', () => ({ useAdminAuth: () => ({ isDemo: false }) }));
+jest.mock('./AdminAuthContext', () => ({ useAdminAuth: () => ({ isDemo: false, profile: { uid: 'admin-1', email: 'admin@university.edu', role: 'super' } }) }));
 
 jest.mock('../../services/adminService', () => {
   const actual = jest.requireActual('../../services/adminService');

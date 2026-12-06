@@ -26,7 +26,7 @@ export default function Login() {
   const from = location.state?.from?.pathname;
   const destination = from && from.startsWith('/admin/') && from !== '/admin/login' ? from : DEFAULT_DESTINATION;
 
-  if (status === 'signedIn') return <Navigate to={destination} replace />;
+  if (status === 'signedIn' || status === 'notAdmin') return <Navigate to={destination} replace />;
 
   const handleSubmit = async (event) => {
     event.preventDefault();

@@ -15,6 +15,7 @@ import {
   signOut,
 } from 'firebase/auth';
 import { app, firebaseConfigError, isFirebaseConfigured } from './firebase';
+import { setActivityUser } from './activityLog';
 
 const DEMO_SESSION_KEY = 'pathgrid.adminDemoSession';
 
@@ -53,16 +54,30 @@ export const toAdminUser = (user) => (user
  * @param {(user: object|null) => void} callback
  */
 export const subscribeToAuthChanges = (callback, onError) =>
-  onAuthStateChanged(getAdminAuth(), (user) => callback(toAdminUser(user)), onError);
+  onAuthStateChanged(getAdminAuth(), (user) => {
+    // Activity log entries are written in this admin's name.
+    setActivityUser(user);
+    callback(toAdminUser(user));
+  }, onError);
 
 export const signInAdmin = async (email, password) => {
   const trimmedEmail = (email ?? '').trim();
   if (!trimmedEmail || !password) throw new Error('Enter your email address and password.');
   const credential = await signInWithEmailAndPassword(getAdminAuth(), trimmedEmail, password);
+  setActivityUser(credential.user);
   return toAdminUser(credential.user);
 };
 
-export const signOutAdmin = () => signOut(getAdminAuth());
+export const signOutAdmin = async () => {
+  await signOut(getAdminAuth());
+  setActivityUser(null);
+};
+
+/** The signed-in Firebase user object (for profile checks), or null. */
+export const getCurrentFirebaseUser = () => (isFirebaseConfigured ? getAdminAuth().currentUser : null);
+
+/** Demo sessions are always super admins. */
+export const DEMO_ADMIN_PROFILE = Object.freeze({ uid: 'demo-admin', email: 'demo@pathgrid.local', role: 'super' });
 
 const AUTH_ERROR_MESSAGES = {
   'auth/invalid-credential': 'Incorrect email or password.',

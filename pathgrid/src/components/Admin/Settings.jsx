@@ -156,7 +156,7 @@ function DetailList({ items }) {
 export default function Settings() {
   const { user, isDemo, signOut } = useAdminAuth();
   const {
-    building, floors, mode, seedSampleData, saveTransitionWeights,
+    building, floors, mode, seedSampleData, saveTransitionWeights, isSuper,
   } = useAdminData();
   const navigate = useNavigate();
   const [signingOut, setSigningOut] = useState(false);
@@ -235,12 +235,15 @@ export default function Settings() {
           />
         </Card>
 
-        <SampleDataCard
-          buildingId={building?.building_id}
-          floorCount={floorCount}
-          mode={mode}
-          onSeed={seedSampleData}
-        />
+        {/* Loading the sample replaces a building: super admins only (the rules agree). */}
+        {isSuper && (
+          <SampleDataCard
+            buildingId={building?.building_id}
+            floorCount={floorCount}
+            mode={mode}
+            onSeed={seedSampleData}
+          />
+        )}
       </div>
     </div>
   );

@@ -42,6 +42,21 @@ npm run test:rules       # Firestore rules on the emulator (Firebase CLI + Java 
 Without `REACT_APP_FIREBASE_*` variables (see `pathgrid/.env.example`) the app runs on bundled sample data and the admin
 portal offers a **demo mode** whose changes stay in the browser tab.
 
+## Admins and roles
+
+Signing in is not enough to change anything: the Firestore rules check the account's role.
+
+| Role | Can |
+|---|---|
+| **Super admin** | Everything: every building and campus, deleting them, choosing editors, and the **Admins** page (add admins, change roles, remove access, activity log). |
+| **Editor** | Only the buildings and campuses that list them as an editor (chosen by a super admin), plus buildings and campuses they create. Cannot delete them or manage admins. |
+
+- **The first super admin** is created by hand in the Firebase console. Create a document `admins/{their Auth uid}` with the field `email` (and optionally `role: "super"`). Admin entries without a `role` are super admins, so admins added before roles existed keep full access. An `admin: true` custom claim also makes a super admin.
+- **Adding more admins:** use the Admins page.
+  - For a new email address, an account is created and Firebase emails a link to set the password. This needs the Email/Password sign-in provider turned on.
+  - For an address that already has an account, an invitation is stored. It is accepted automatically the next time that person signs in with a verified email address.
+- **Activity log:** every change made through the admin portal is written to `activity` in the same batch as the change. Only super admins can read it, and nobody can edit or delete entries.
+
 ## Deploy
 
 ```bash

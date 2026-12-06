@@ -6,6 +6,7 @@ import {
   Building2, Check, LoaderCircle, PenTool, Pencil, Plus, Trash, X,
 } from 'lucide-react';
 import { useAdminData } from './AdminDataContext';
+import EditorPicker from './EditorPicker';
 import {
   BUTTON, Card, ErrorNotice, INPUT, PageHeader,
 } from './AdminUi';
@@ -148,9 +149,14 @@ function NewBuildingForm({ buildings, onCreated }) {
   );
 }
 
+const sameMembers = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
+
 /** Inline rename / default floor editor for one building. */
-function EditBuilding({ building, onDone }) {
-  const { updateBuildingDetails, loadBuilding } = useAdminData();
+function EditBuilding({ building, editorAdmins, onDone }) {
+  const {
+    updateBuildingDetails, loadBuilding, isSuper, setBuildingEditors,
+  } = useAdminData();
+  const [editors, setEditors] = useState(building.editors ?? []);
   const ids = { name: useId(), floor: useId() };
   const [name, setName] = useState(building.building_name ?? '');
   const [floors, setFloors] = useState(null);
@@ -177,6 +183,9 @@ function EditBuilding({ building, onDone }) {
         building_name: name,
         ...(Number.isInteger(defaultFloor) && floors?.includes(defaultFloor) ? { default_floor: defaultFloor } : {}),
       });
+      if (isSuper && !sameMembers(editors, building.editors ?? [])) {
+        await setBuildingEditors(building.building_id, editors);
+      }
       onDone(`Saved ${name.trim()}.`);
     } catch (error) {
       setState({ status: 'error', message: messageOf(error) });
@@ -208,6 +217,9 @@ function EditBuilding({ building, onDone }) {
         </div>
       </div>
       <p className="text-xs text-slate-500">The default floor is the one visitors see first.</p>
+      {isSuper && (
+        <EditorPicker editorAdmins={editorAdmins} value={editors} onChange={setEditors} disabled={saving} legend="Editors of this building" />
+      )}
       <div className="flex flex-wrap gap-2">
         <button type="submit" disabled={saving} className={BUTTON.primary}>
           {saving ? <LoaderCircle aria-hidden="true" className="h-4 w-4 animate-spin" /> : <Check aria-hidden="true" className="h-4 w-4" />}
@@ -289,8 +301,15 @@ function DeleteBuilding({ building, campus, onDone }) {
  */
 export default function Buildings() {
   const {
-    buildings, buildingId, selectBuilding, listCampuses,
+    buildings, allBuildings, buildingId, selectBuilding, listCampuses, isSuper, listAdmins,
   } = useAdminData();
+  const [admins, setAdmins] = useState([]);
+  useEffect(() => {
+    if (!isSuper) return;
+    listAdmins().then(setAdmins).catch(() => setAdmins([]));
+  }, [isSuper, listAdmins]);
+  const editorAdmins = admins.filter((admin) => admin.role === 'editor');
+  const emailOf = (uid) => admins.find((admin) => admin.uid === uid)?.email ?? 'a removed admin';
   const navigate = useNavigate();
   const [campuses, setCampuses] = useState([]);
   const [mode, setMode] = useState({ id: null, action: null });
@@ -316,7 +335,7 @@ export default function Buildings() {
         description="Add the buildings you want to map, rename them, or delete ones you no longer need."
       />
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
-        <NewBuildingForm buildings={buildings} onCreated={() => setNotice('')} />
+        <NewBuildingForm buildings={allBuildings ?? buildings} onCreated={() => setNotice('')} />
 
         <Card title={`All buildings (${buildings.length})`} icon={Building2}>
           {notice && <p role="status" className="mb-4 font-medium text-emerald-800">{notice}</p>}
@@ -346,6 +365,13 @@ export default function Buildings() {
                           {` · ${campus ? campus.campus_name : 'no campus'}`}
                           {` · edited ${formatTimestamp(building.last_updated_timestamp)}`}
                         </p>
+                        {isSuper && (
+                          <p className="text-xs text-slate-600">
+                            {(building.editors ?? []).length > 0
+                              ? `Editors: ${building.editors.map(emailOf).join(', ')}`
+                              : 'Editors: none (super admins only)'}
+                          </p>
+                        )}
                       </div>
                       {!busy && (
                         <div className="flex flex-wrap gap-2">
@@ -370,19 +396,21 @@ export default function Buildings() {
                             <Pencil aria-hidden="true" className="h-4 w-4" />
                             Edit
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => { setNotice(''); setMode({ id, action: 'delete' }); }}
-                            className={`${BUTTON.secondary} h-9 text-red-800 hover:bg-red-50`}
-                            aria-label={`Delete ${name}`}
-                          >
-                            <Trash aria-hidden="true" className="h-4 w-4" />
-                            Delete
-                          </button>
+                          {isSuper && (
+                            <button
+                              type="button"
+                              onClick={() => { setNotice(''); setMode({ id, action: 'delete' }); }}
+                              className={`${BUTTON.secondary} h-9 text-red-800 hover:bg-red-50`}
+                              aria-label={`Delete ${name}`}
+                            >
+                              <Trash aria-hidden="true" className="h-4 w-4" />
+                              Delete
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
-                    {busy && mode.action === 'edit' && <EditBuilding building={building} onDone={finish} />}
+                    {busy && mode.action === 'edit' && <EditBuilding building={building} editorAdmins={editorAdmins} onDone={finish} />}
                     {busy && mode.action === 'delete' && <DeleteBuilding building={building} campus={campus} onDone={finish} />}
                   </li>
                 );

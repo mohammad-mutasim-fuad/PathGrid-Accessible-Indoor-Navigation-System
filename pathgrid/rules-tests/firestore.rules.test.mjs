@@ -19,6 +19,7 @@ import {
   getDoc,
   getDocs,
   query,
+  serverTimestamp,
   setDoc,
   updateDoc,
   deleteDoc,
@@ -693,5 +694,190 @@ describe('Building management (dbService.createBuilding / deleteBuilding)', () =
     };
     await assertFails(deleteAll(userDb()));
     await assertSucceeds(deleteAll(listedAdminDb()));
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* Roles: super admins and editors                                            */
+/* ------------------------------------------------------------------------- */
+
+describe('Roles: editors only edit what lists them', () => {
+  const NOW = '2026-12-07T10:00:00.000Z';
+  const editorDb = () => env.authenticatedContext('editor-1', { email: 'editor@university.edu', email_verified: true }).firestore();
+  const otherEditorDb = () => env.authenticatedContext('editor-2', { email: 'other@university.edu', email_verified: true }).firestore();
+  const OWNED = {
+    building_id: 'LIB', building_name: 'Library', total_floors: 1, default_floor: 1, editors: ['editor-1'],
+  };
+  const OWNED_FLOOR = {
+    building_id: 'LIB', floor_number: 1, floor_plan_image_url: '', graph_topology: { nodes: [], edges: [] },
+  };
+
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, 'admins/editor-1'), { email: 'editor@university.edu', role: 'editor' });
+      await setDoc(doc(db, 'admins/editor-2'), { email: 'other@university.edu', role: 'editor' });
+      await setDoc(doc(db, 'buildings/LIB'), OWNED);
+      await setDoc(doc(db, 'floors/LIB_FL01'), OWNED_FLOOR);
+      await setDoc(doc(db, 'campuses/MAIN'), {
+        campus_id: 'MAIN', campus_name: 'Main', building_ids: ['LIB'], connections: [], editors: ['editor-1'],
+      });
+    });
+  });
+
+  test('an editor edits floors of buildings that list them, and nothing else', async () => {
+    const topology = { nodes: [{ id: 'R1', x: 1, y: 1, type: 'room' }], edges: [] };
+    await assertSucceeds(updateDoc(doc(editorDb(), 'floors/LIB_FL01'), { graph_topology: topology }));
+    await assertFails(updateDoc(doc(editorDb(), 'floors/ENG_MAIN_FL01'), { graph_topology: topology }));
+    await assertFails(updateDoc(doc(otherEditorDb(), 'floors/LIB_FL01'), { graph_topology: topology }));
+    await assertSucceeds(updateDoc(doc(editorDb(), 'buildings/LIB'), { building_name: 'Main Library' }));
+    await assertFails(updateDoc(doc(editorDb(), 'buildings/ENG_MAIN'), { building_name: 'Mine now' }));
+  });
+
+  test('an editor can add and delete floors of their building (incl. the plan "if any")', async () => {
+    const db = editorDb();
+    await assertSucceeds(runTransaction(db, async (tx) => {
+      await tx.get(doc(db, 'buildings/LIB'));
+      tx.set(doc(db, 'floors/LIB_FL02'), { ...OWNED_FLOOR, floor_number: 2 });
+      tx.update(doc(db, 'buildings/LIB'), { total_floors: 2, isMapUpdated: true, last_updated_timestamp: NOW });
+    }));
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'floors/LIB_FL02'));
+    batch.delete(doc(db, 'floor_plans/LIB_FL02'));
+    batch.update(doc(db, 'buildings/LIB'), { total_floors: 1 });
+    await assertSucceeds(batch.commit());
+    await assertFails(deleteDoc(doc(editorDb(), 'floor_plans/ENG_MAIN_FL01')));
+    await assertFails(deleteDoc(doc(editorDb(), 'floors/ENG_MAIN_FL01')));
+  });
+
+  test('an editor may create a building only if it lists them, with its floors', async () => {
+    const create = (db, editors) => runTransaction(db, async (tx) => {
+      await tx.get(doc(db, 'buildings/NEW'));
+      tx.set(doc(db, 'buildings/NEW'), {
+        building_id: 'NEW', building_name: 'New', total_floors: 1, default_floor: 1, editors,
+      });
+      tx.set(doc(db, 'floors/NEW_FL01'), { ...OWNED_FLOOR, building_id: 'NEW' });
+    });
+    await assertFails(create(editorDb(), []));
+    await assertFails(create(editorDb(), ['editor-2']));
+    await assertSucceeds(create(editorDb(), ['editor-1']));
+  });
+
+  test('only super admins change editors or delete buildings and campuses', async () => {
+    await assertFails(updateDoc(doc(editorDb(), 'buildings/LIB'), { editors: ['editor-1', 'editor-2'] }));
+    await assertFails(updateDoc(doc(editorDb(), 'campuses/MAIN'), { editors: [] }));
+    await assertFails(deleteDoc(doc(editorDb(), 'buildings/LIB')));
+    await assertFails(deleteDoc(doc(editorDb(), 'campuses/MAIN')));
+    await assertSucceeds(updateDoc(doc(listedAdminDb(), 'buildings/LIB'), { editors: ['editor-1', 'editor-2'] }));
+    await assertSucceeds(updateDoc(doc(otherEditorDb(), 'floors/LIB_FL01'), { floor_plan_image_url: '' }));
+    await assertSucceeds(deleteDoc(doc(claimAdminDb(), 'campuses/MAIN')));
+  });
+
+  test('campuses and site plans follow the same rule', async () => {
+    await assertSucceeds(updateDoc(doc(editorDb(), 'campuses/MAIN'), { campus_name: 'Main Campus' }));
+    await assertFails(updateDoc(doc(otherEditorDb(), 'campuses/MAIN'), { campus_name: 'Taken' }));
+    await assertSucceeds(setDoc(doc(otherEditorDb(), 'campuses/NORTH'), {
+      campus_id: 'NORTH', campus_name: 'North', building_ids: [], connections: [], editors: ['editor-2'],
+    }));
+    await assertFails(setDoc(doc(otherEditorDb(), 'campuses/SOUTH'), {
+      campus_id: 'SOUTH', campus_name: 'South', building_ids: [], connections: [],
+    }));
+    const plan = {
+      campus_id: 'MAIN', mime_type: 'image/webp', data: 'QUJD', width: 10, height: 10, updated_at: NOW,
+    };
+    await assertSucceeds(setDoc(doc(editorDb(), 'site_plans/MAIN'), plan));
+    await assertFails(setDoc(doc(otherEditorDb(), 'site_plans/MAIN'), plan));
+    await assertSucceeds(deleteDoc(doc(editorDb(), 'site_plans/MAIN')));
+  });
+});
+
+describe('Admin management', () => {
+  const editorDb = () => env.authenticatedContext('editor-1', { email: 'editor@university.edu', email_verified: true }).firestore();
+
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'admins/editor-1'), { email: 'editor@university.edu', role: 'editor' });
+    });
+  });
+
+  test('super admins list and manage admins; editors only see themselves', async () => {
+    await assertSucceeds(getDocs(collection(listedAdminDb(), 'admins')));
+    await assertFails(getDocs(collection(editorDb(), 'admins')));
+    await assertSucceeds(getDoc(doc(editorDb(), 'admins/editor-1')));
+    await assertFails(getDoc(doc(editorDb(), 'admins/admin-1')));
+
+    await assertSucceeds(setDoc(doc(listedAdminDb(), 'admins/new-1'), {
+      email: 'new@university.edu', role: 'editor', added_by: 'facilities@university.edu', added_at: '2026-12-07T10:00:00.000Z',
+    }));
+    await assertFails(setDoc(doc(listedAdminDb(), 'admins/new-2'), { email: 'x@university.edu', role: 'owner' }));
+    await assertSucceeds(updateDoc(doc(listedAdminDb(), 'admins/editor-1'), { role: 'super' }));
+    await assertSucceeds(deleteDoc(doc(listedAdminDb(), 'admins/new-1')));
+  });
+
+  test('editors and signed-in users cannot make anyone an admin', async () => {
+    await assertFails(setDoc(doc(editorDb(), 'admins/editor-1'), { email: 'editor@university.edu', role: 'super' }));
+    await assertFails(setDoc(doc(editorDb(), 'admins/someone'), { email: 's@university.edu', role: 'editor' }));
+    await assertFails(setDoc(doc(userDb(), 'admins/visitor-1'), { email: 'v@university.edu', role: 'editor' }));
+  });
+
+  test('a super admin cannot remove or demote themselves', async () => {
+    await assertSucceeds(env.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'admins/admin-1'), { email: 'facilities@university.edu', role: 'super' });
+    }));
+    await assertFails(deleteDoc(doc(listedAdminDb(), 'admins/admin-1')));
+    await assertFails(updateDoc(doc(listedAdminDb(), 'admins/admin-1'), { role: 'editor' }));
+  });
+
+  test('an invited person with a verified email can accept, with exactly the invited role', async () => {
+    await assertSucceeds(setDoc(doc(listedAdminDb(), 'admin_invites/new@university.edu'), {
+      email: 'new@university.edu', role: 'editor', invited_by: 'facilities@university.edu', invited_at: '2026-12-07T10:00:00.000Z',
+    }));
+    await assertFails(setDoc(doc(listedAdminDb(), 'admin_invites/Mixed@University.edu'), {
+      email: 'Mixed@University.edu', role: 'editor',
+    }));
+    await assertFails(setDoc(doc(editorDb(), 'admin_invites/x@university.edu'), { email: 'x@university.edu', role: 'super' }));
+
+    const invitee = (verified, email = 'new@university.edu') => env.authenticatedContext('new-uid', { email, email_verified: verified }).firestore();
+    await assertSucceeds(getDoc(doc(invitee(true), 'admin_invites/new@university.edu')));
+    await assertFails(getDoc(doc(invitee(true, 'other@university.edu'), 'admin_invites/new@university.edu')));
+    await assertFails(setDoc(doc(invitee(false), 'admins/new-uid'), { email: 'new@university.edu', role: 'editor' }));
+    await assertFails(setDoc(doc(invitee(true), 'admins/new-uid'), { email: 'new@university.edu', role: 'super' }));
+    await assertFails(setDoc(doc(invitee(true), 'admins/someone-else'), { email: 'new@university.edu', role: 'editor' }));
+    await assertFails(setDoc(doc(invitee(true, 'other@university.edu'), 'admins/new-uid'), { email: 'other@university.edu', role: 'editor' }));
+
+    const db = invitee(true);
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'admins/new-uid'), { email: 'new@university.edu', role: 'editor' });
+    batch.delete(doc(db, 'admin_invites/new@university.edu'));
+    await assertSucceeds(batch.commit());
+  });
+});
+
+describe('Activity log', () => {
+  const editorDb = () => env.authenticatedContext('editor-1', { email: 'editor@university.edu', email_verified: true }).firestore();
+  const entry = (overrides = {}) => ({
+    uid: 'editor-1', email: 'editor@university.edu', action: 'floor.save', target: 'LIB · Floor 1', summary: 'Saved Floor 1', at: serverTimestamp(), ...overrides,
+  });
+
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'admins/editor-1'), { email: 'editor@university.edu', role: 'editor' });
+    });
+  });
+
+  test('admins append entries in their own name only', async () => {
+    await assertSucceeds(setDoc(doc(editorDb(), 'activity/a1'), entry()));
+    await assertFails(setDoc(doc(editorDb(), 'activity/a2'), entry({ uid: 'admin-1' })));
+    await assertFails(setDoc(doc(editorDb(), 'activity/a3'), entry({ email: 'boss@university.edu' })));
+    await assertFails(setDoc(doc(editorDb(), 'activity/a4'), entry({ at: '2020-01-01' })));
+    await assertFails(setDoc(doc(userDb(), 'activity/a5'), entry({ uid: 'visitor-1' })));
+  });
+
+  test('only super admins read it, and nobody edits or deletes it', async () => {
+    await assertSucceeds(setDoc(doc(editorDb(), 'activity/a1'), entry()));
+    await assertFails(getDocs(collection(editorDb(), 'activity')));
+    await assertSucceeds(getDocs(collection(listedAdminDb(), 'activity')));
+    await assertFails(updateDoc(doc(listedAdminDb(), 'activity/a1'), { summary: 'Nothing happened' }));
+    await assertFails(deleteDoc(doc(listedAdminDb(), 'activity/a1')));
   });
 });
