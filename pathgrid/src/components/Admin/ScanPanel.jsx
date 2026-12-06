@@ -30,6 +30,9 @@ export const describeDraft = (summary, stats) => {
     const named = summary.namedRooms ?? 0;
     parts.push(`${plural(summary.rooms, 'room')}${named > 0 ? ` (${named} named from the plan’s text)` : ''}`);
   }
+  if ((summary.labelPlaces ?? 0) > 0) {
+    parts.push(`${plural(summary.labelPlaces, 'more place')} placed from the plan’s text (check their positions)`);
+  }
   if (summary.entrances > 0) parts.push(plural(summary.entrances, 'entrance'));
   let message = `Found ${parts.join(', ') || 'nothing new'}.`;
   if (summary.skippedRooms > 0) message += ` Skipped ${plural(summary.skippedRooms, 'room')} that ${summary.skippedRooms === 1 ? 'is' : 'are'} already mapped.`;

@@ -31,10 +31,11 @@ export const cleanText = (text) => String(text ?? '')
   .trim();
 
 /**
- * Room numbers: "301", "B-12", "A-050", "A-470C", "2.14". At least two
- * digits, so map markers such as "1" and "2" are not taken for rooms.
+ * Room numbers: "301", "B-12", "A-050", "A-470C", "2.14". Bare numbers need
+ * three digits and prefixed ones two, so numbered map markers ("1", "10")
+ * are not taken for rooms.
  */
-const ROOM_NUMBER = /^(?:[A-Z]{1,3}[-.]?)?\d{2,4}[A-Z]?$|^\d{1,2}\.\d{1,3}$/;
+const ROOM_NUMBER = /^\d{3,4}[A-Z]?$|^[A-Z]{1,3}[-.]?\d{2,4}[A-Z]?$|^\d{1,2}\.\d{1,3}$/;
 export const isRoomNumber = (text) => ROOM_NUMBER.test(cleanText(text));
 
 /**
@@ -215,12 +216,15 @@ const contains = (box, point) => point.x >= box.x && point.x <= box.x + box.widt
  * @param {{ margin?: number }} [options] - plan pixels
  * @returns {(object|null)[]} parseLabel() result per room index, or null
  */
-export const matchLabelsToRooms = (rooms, labels, { margin = 0 } = {}) => {
+export const assignLabels = (rooms, labels, { margin = 0 } = {}) => {
   const best = (rooms ?? []).map(() => null);
   const outside = [];
-  (labels ?? []).forEach((label) => {
+  const parsedLabels = [];
+  (labels ?? []).forEach((label, labelIndex) => {
     const parsed = parseLabel(label.lines);
-    if (!parsed.name) return;
+    // A bare marker ("12") names nothing: a name needs letters or a room number.
+    if (!parsed.name || (!parsed.room_number && !/\p{L}/u.test(parsed.name))) return;
+    parsedLabels.push({ label, parsed, labelIndex });
     let chosen = -1;
     let chosenArea = Infinity;
     (rooms ?? []).forEach((room, index) => {
@@ -232,15 +236,15 @@ export const matchLabelsToRooms = (rooms, labels, { margin = 0 } = {}) => {
       }
     });
     if (chosen < 0) {
-      outside.push({ label, parsed });
+      outside.push({ label, parsed, labelIndex });
       return;
     }
     const room = rooms[chosen];
     const distance = Math.hypot(label.x - room.x, label.y - room.y);
-    if (!best[chosen] || distance < best[chosen].distance) best[chosen] = { distance, parsed };
+    if (!best[chosen] || distance < best[chosen].distance) best[chosen] = { distance, parsed, labelIndex };
   });
   if (margin > 0) {
-    outside.forEach(({ label, parsed }) => {
+    outside.forEach(({ label, parsed, labelIndex }) => {
       let chosen = -1;
       let chosenGap = Infinity;
       rooms.forEach((room, index) => {
@@ -254,8 +258,45 @@ export const matchLabelsToRooms = (rooms, labels, { margin = 0 } = {}) => {
           chosenGap = gap;
         }
       });
-      if (chosen >= 0) best[chosen] = { distance: chosenGap, parsed };
+      if (chosen >= 0) best[chosen] = { distance: chosenGap, parsed, labelIndex };
     });
   }
-  return best.map((entry) => entry?.parsed ?? null);
+  const used = new Set(best.filter(Boolean).map((entry) => entry.labelIndex));
+  return {
+    byRoom: best.map((entry) => entry?.parsed ?? null),
+    unused: parsedLabels.filter((entry) => !used.has(entry.labelIndex)).map(({ label, parsed }) => ({ label, parsed })),
+  };
 };
+
+/** parseLabel() result per room index (or null); see assignLabels. */
+export const matchLabelsToRooms = (rooms, labels, options) => assignLabels(rooms, labels, options).byRoom;
+
+/**
+ * True for labels that name a place people look for: they carry a room
+ * number or name a restroom. Map titles, notes ("To Quad", "Group
+ * seating…") and markers do not.
+ */
+export const isPlaceLabel = (parsed) => Boolean(parsed?.name) && (Boolean(parsed.room_number) || parsed.type === 'restroom');
+
+const sameText = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
+
+/** True when `node` already carries this label's name (and number, if any). */
+export const nodeHasLabel = (node, parsed) => sameText(node?.name, parsed.name)
+  && (!parsed.room_number || !node?.room_number || sameText(node.room_number, parsed.room_number));
+
+/**
+ * Place labels near `point` that no node uses yet, nearest first:
+ * suggestions for naming a place by hand.
+ *
+ * @param {{ x, y }} point
+ * @param {{ x, y, lines }[]} labels - stored labels
+ * @param {object[]} nodes - the floor's nodes (labels they already use are skipped)
+ * @param {{ maxDistance?: number, limit?: number }} [options]
+ * @returns {{ parsed: object, distance: number }[]}
+ */
+export const suggestLabels = (point, labels, nodes = [], { maxDistance = Infinity, limit = 4 } = {}) => (labels ?? [])
+  .map((label) => ({ parsed: parseLabel(label.lines), distance: Math.hypot(label.x - point.x, label.y - point.y) }))
+  .filter(({ parsed, distance }) => isPlaceLabel(parsed) && distance <= maxDistance
+    && !nodes.some((node) => nodeHasLabel(node, parsed)))
+  .sort((a, b) => a.distance - b.distance)
+  .slice(0, limit);

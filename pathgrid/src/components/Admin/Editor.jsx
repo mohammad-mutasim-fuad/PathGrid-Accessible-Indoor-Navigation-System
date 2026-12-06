@@ -1241,6 +1241,7 @@ export default function Editor() {
 
           <LabelQueuePanel
             nodes={topology.nodes}
+            planLabels={floorPlan.labels}
             selectedNode={selectedNode}
             onSelect={(id) => setSelection({ kind: 'node', id })}
             onUpdate={updateNode}
