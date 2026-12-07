@@ -7,6 +7,8 @@ import FloorPicker from '../components/FloorPicker';
 import BuildingPicker from '../components/BuildingPicker';
 import RoomSelector from '../components/RoomSelector';
 import NavigationMode from '../components/NavigationMode';
+import QrScanner from '../components/QrScanner';
+import { parseScannedCode, resolveScannedStart, SCAN_MESSAGES } from '../services/qrScan';
 import { buildNavigationSteps, stepSegments } from '../services/navigationSteps';
 import { findNearest, findShortestPath } from '../services/aStarEngine';
 import {
@@ -86,6 +88,7 @@ export default function NavigationPage() {
   const [toast, setToast] = useState('');
   // Turn-by-turn navigation: index of the current step, or null when not navigating.
   const [navIndex, setNavIndex] = useState(null);
+  const [scannerOpen, setScannerOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
 
   const facilityUpdateRef = useRef(false);
@@ -380,6 +383,46 @@ export default function NavigationPage() {
   })), [graph, startNodeId, isWheelchairMode]);
 
   const handleStartNavigation = useCallback(() => setNavIndex(0), []);
+
+  /**
+   * A code scanned from a "you are here" sign: start from there and, with a
+   * destination chosen, re-route (navigation restarts on the new route).
+   * Returns a message for the scanner when the code cannot be used.
+   */
+  const handleScannedCode = useCallback((text) => {
+    const parsed = parseScannedCode(text, { origin: window.location.origin });
+    if (!parsed.ok) return SCAN_MESSAGES[parsed.reason];
+    const resolved = resolveScannedStart(parsed, {
+      homeBuildingId,
+      siteBuildingIds: campusMode ? new Set(site.buildings.keys()) : null,
+      nodeById,
+      toGraphId: campusNodeId,
+    });
+    if (resolved.action === 'error') return SCAN_MESSAGES[resolved.reason];
+    if (resolved.action === 'open') {
+      // A sign in another building: open that building's map.
+      window.location.assign(resolved.url);
+      return null;
+    }
+    const here = nodeById.get(resolved.nodeId);
+    const name = here?.name ?? 'the scanned place';
+    setScannerOpen(false);
+    setStartNodeId(resolved.nodeId);
+    focusNodeFloor(resolved.nodeId);
+    if (targetNodeId && targetNodeId === resolved.nodeId) {
+      setRouteRequest(null);
+      setNavIndex(null);
+      setToast(`You are at ${name}, your destination.`);
+    } else if (targetNodeId) {
+      setRouteRequest({ start: resolved.nodeId, target: targetNodeId, wheelchair: isWheelchairMode });
+      setNavIndex((current) => (current === null ? null : 0));
+      setToast(`You are at ${name}. Route recalculated from here.`);
+    } else {
+      setRouteRequest(null);
+      setToast(`You are at ${name}. Now choose your destination.`);
+    }
+    return null;
+  }, [homeBuildingId, campusMode, site, nodeById, targetNodeId, isWheelchairMode, focusNodeFloor]);
   const handleExitNavigation = useCallback(() => setNavIndex(null), []);
 
   const handleStepSelect = useCallback((step) => {
@@ -449,10 +492,12 @@ export default function NavigationPage() {
                 onExit={handleExitNavigation}
                 destinationName={nodeById.get(routeRequest?.target)?.name ?? 'your destination'}
                 wheelchair={Boolean(routeRequest?.wheelchair)}
+                onScanSign={() => setScannerOpen(true)}
               />
             ) : (
               <RoomSelector
                 onStartNavigation={handleStartNavigation}
+                onScanSign={() => setScannerOpen(true)}
                 qrStartNodeId={qrStartId}
                 quickActions={quickActions}
                 shareUrl={shareUrl}
@@ -546,6 +591,7 @@ export default function NavigationPage() {
           </>
         )}
       </main>
+      {scannerOpen && <QrScanner onResult={handleScannedCode} onClose={() => setScannerOpen(false)} />}
     </div>
   );
 }

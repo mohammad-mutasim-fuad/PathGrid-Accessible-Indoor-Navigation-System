@@ -152,6 +152,7 @@ function DirectionsList({ steps, onStepSelect }) {
  * @param {{ id: string, label: string, onSelect: () => void }[]} [props.quickActions] - e.g. "Nearest restroom"
  * @param {string|null} [props.shareUrl] - link to the chosen destination, for "Share directions"
  * @param {() => void} [props.onStartNavigation] - opens turn-by-turn navigation for the route
+ * @param {() => void} [props.onScanSign] - opens the camera to scan a "you are here" sign
  */
 export default function RoomSelector({
   locations,
@@ -165,6 +166,7 @@ export default function RoomSelector({
   onFindRoute,
   route = null,
   onStartNavigation,
+  onScanSign,
   routeFloorCount = 0,
   routeError = '',
   onStepSelect,
@@ -303,6 +305,16 @@ export default function RoomSelector({
               isWheelchairMode={isWheelchairMode}
               placeholder="Choose start point"
             />
+            {onScanSign && (
+              <button
+                type="button"
+                onClick={onScanSign}
+                className="-mt-1 flex min-h-11 items-center gap-2 self-start rounded-xl px-2 text-sm font-semibold text-blue-800 hover:bg-blue-50 focus-visible:outline-3 focus-visible:outline-blue-700"
+              >
+                <QrCode aria-hidden="true" className="h-4 w-4" />
+                Scan a sign to set where you are
+              </button>
+            )}
             <LocationSelect
               id="destination-location"
               label="Destination"
