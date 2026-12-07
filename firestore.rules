@@ -59,10 +59,6 @@ service cloud.firestore {
       return request.auth.uid in data.get('editors', []);
     }
 
-    function canEdit(data) {
-      return isSuperAdmin() || (isEditor() && listsMe(data));
-    }
-
     // Editors may not change who the editors are.
     function keepsEditors() {
       return request.resource.data.get('editors', []) == resource.data.get('editors', []);
@@ -322,7 +318,7 @@ service cloud.firestore {
 
     // ------------------------------------------------------------- admins
 
-    function isValidAdmin(uid) {
+    function isValidAdmin() {
       let data = request.resource.data;
       return data.keys().hasOnly(['email', 'role', 'added_by', 'added_at'])
         && data.email is string && data.email.size() > 0 && data.email.size() <= 320
@@ -354,8 +350,8 @@ service cloud.firestore {
     // themselves, so there is always someone left who can).
     match /admins/{uid} {
       allow read: if isSignedIn() && (request.auth.uid == uid || isSuperAdmin());
-      allow create: if isValidAdmin(uid) && (isSuperAdmin() || isClaimingInvite(uid));
-      allow update: if isValidAdmin(uid) && isSuperAdmin()
+      allow create: if isValidAdmin() && (isSuperAdmin() || isClaimingInvite(uid));
+      allow update: if isValidAdmin() && isSuperAdmin()
         && !(uid == request.auth.uid && request.resource.data.role != 'super');
       allow delete: if isSuperAdmin() && uid != request.auth.uid;
     }
