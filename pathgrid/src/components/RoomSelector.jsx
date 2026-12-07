@@ -158,6 +158,9 @@ function DirectionsList({ steps, onStepSelect }) {
  * @param {{ buildingId: string, entries: object[] }[]} [props.timetables] - for course-code search
  * @param {(buildingId: string, nodeId: string) => string} [props.toLocationId]
  */
+/** Id of the route panel (the visitor page's "Skip to route planner" target). */
+export const ROUTE_PANEL_ID = 'route-panel';
+
 export default function RoomSelector({
   locations,
   startNodeId,
@@ -170,6 +173,8 @@ export default function RoomSelector({
   onFindRoute,
   route = null,
   onStartNavigation,
+  focusStartNavigation = false,
+  onStartNavigationFocused,
   onScanSign,
   notices = [],
   destinationNotices = [],
@@ -187,10 +192,18 @@ export default function RoomSelector({
   const [showDirections, setShowDirections] = useState(false);
   const [qrNotice, setQrNotice] = useState('');
   const appliedQrRef = useRef(false);
+  const startNavigationRef = useRef(null);
   const panelId = useId();
   const directionsId = useId();
 
   const groups = useMemo(() => groupLocationsByFloor(locations), [locations]);
+
+  // After navigation ends, focus returns to "Start navigation".
+  useEffect(() => {
+    if (!focusStartNavigation) return;
+    startNavigationRef.current?.focus();
+    onStartNavigationFocused?.();
+  }, [focusStartNavigation, onStartNavigationFocused]);
   // The page passes the resolved id (campus graphs namespace ids); otherwise read the URL.
   const qrStartId = qrStartNodeId !== undefined ? qrStartNodeId : parseQrParams(searchParams).startNodeId;
 
@@ -246,8 +259,10 @@ export default function RoomSelector({
 
   return (
     <section
+      id={ROUTE_PANEL_ID}
+      tabIndex={-1}
       aria-label="Route planner"
-      className="absolute inset-x-0 bottom-0 z-20 flex max-h-[75%] flex-col rounded-t-3xl border-t border-slate-300 bg-white shadow-[0_-8px_30px_rgba(15,23,42,0.18)] md:relative md:inset-auto md:h-full md:max-h-none md:w-96 md:shrink-0 md:rounded-none md:border-t-0 md:border-r md:shadow-lg"
+      className="focus:outline-none absolute inset-x-0 bottom-0 z-20 flex max-h-[75%] flex-col rounded-t-3xl border-t border-slate-300 bg-white shadow-[0_-8px_30px_rgba(15,23,42,0.18)] md:relative md:inset-auto md:h-full md:max-h-none md:w-96 md:shrink-0 md:rounded-none md:border-t-0 md:border-r md:shadow-lg"
     >
       <button
         type="button"
@@ -409,6 +424,7 @@ export default function RoomSelector({
             </p>
             {onStartNavigation && (
               <button
+                ref={startNavigationRef}
                 type="button"
                 onClick={onStartNavigation}
                 className="mt-3 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 text-base font-bold text-white hover:bg-blue-800 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-blue-900"

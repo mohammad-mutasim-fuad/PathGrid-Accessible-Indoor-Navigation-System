@@ -11,6 +11,7 @@ import { useAdminData } from './AdminDataContext';
 import { AdminLoading, ErrorNotice } from './AdminUi';
 import OfflineBanner from '../OfflineBanner';
 import { roleLabel } from '../../services/adminRoles';
+import SkipLink from '../SkipLink';
 
 const NAV_ITEMS = [
   { to: '/admin/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -68,6 +69,7 @@ export default function AdminLayout() {
 
   return (
     <div className="flex min-h-dvh flex-col bg-slate-100 lg:flex-row">
+      <SkipLink targetId="admin-main">Skip to main content</SkipLink>
       {/* Sidebar (desktop) / top bar (mobile) */}
       <aside className="flex shrink-0 flex-col bg-slate-900 text-white lg:sticky lg:top-0 lg:h-dvh lg:w-64">
         <div className="flex items-center gap-2 px-4 py-4">
@@ -108,30 +110,32 @@ export default function AdminLayout() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <OfflineBanner variant="admin" />
-        {isDemo && (
-          <p role="note" className="flex items-center gap-2 bg-amber-300 px-4 py-2 text-sm font-semibold text-amber-950">
-            <FlaskConical aria-hidden="true" className="h-4 w-4 shrink-0" />
-            Demo mode: changes are kept in this browser tab only and are not saved to Firebase.
-          </p>
-        )}
+        <header aria-label="Session">
+          {isDemo && (
+            <p role="note" className="flex items-center gap-2 bg-amber-300 px-4 py-2 text-sm font-semibold text-amber-950">
+              <FlaskConical aria-hidden="true" className="h-4 w-4 shrink-0" />
+              Demo mode: changes are kept in this browser tab only and are not saved to Firebase.
+            </p>
+          )}
 
-        {buildings.length > 1 && (
-          <div className="flex items-center gap-2 border-b border-slate-200 bg-white px-6 py-2">
-            <label htmlFor="admin-building" className="text-sm font-medium text-slate-700">Building</label>
-            <select
-              id="admin-building"
-              value={buildingId ?? ''}
-              onChange={(event) => selectBuilding(event.target.value)}
-              className="h-9 rounded-lg border border-slate-300 px-2 text-sm"
-            >
-              {buildings.map((b) => (
-                <option key={b.building_id} value={b.building_id}>{b.building_name ?? b.building_id}</option>
-              ))}
-            </select>
-          </div>
-        )}
+          {buildings.length > 1 && (
+            <div className="flex items-center gap-2 border-b border-slate-200 bg-white px-6 py-2">
+              <label htmlFor="admin-building" className="text-sm font-medium text-slate-700">Building</label>
+              <select
+                id="admin-building"
+                value={buildingId ?? ''}
+                onChange={(event) => selectBuilding(event.target.value)}
+                className="h-9 rounded-lg border border-slate-300 px-2 text-sm"
+              >
+                {buildings.map((b) => (
+                  <option key={b.building_id} value={b.building_id}>{b.building_name ?? b.building_id}</option>
+                ))}
+              </select>
+            </div>
+          )}
+        </header>
 
-        <main className="flex min-w-0 flex-1 flex-col p-4 sm:p-6 lg:p-8">
+        <main id="admin-main" tabIndex={-1} className="flex min-w-0 flex-1 flex-col p-4 focus:outline-none sm:p-6 lg:p-8">
           {status === 'loading' && <AdminLoading label="Loading building data…" />}
           {status === 'error' && <ErrorNotice message={`Could not load building data: ${error}`} onRetry={retry} />}
 

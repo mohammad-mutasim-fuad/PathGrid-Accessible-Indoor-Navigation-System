@@ -112,3 +112,4 @@ firebase deploy --only firestore:rules   # when firestore.rules changed
 - [PRD_Context.md](PRD_Context.md) — requirements, Firestore schema (`buildings`, `floors`, `floor_plans`, `campuses`), workflows
 - [SYSTEM_ARCHITECTURE.md](SYSTEM_ARCHITECTURE.md) — architecture, including the smart-mapping and campus extensions
 - [PROJECT_DOCUMENTATION.md](PROJECT_DOCUMENTATION.md) — project overview
+- [ACCESSIBILITY.md](ACCESSIBILITY.md) — accessibility audit results, automatic checks and what to test by hand

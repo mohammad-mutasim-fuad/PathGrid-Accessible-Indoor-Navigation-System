@@ -231,7 +231,7 @@ export default function Dashboard() {
       {(floors ?? []).length > 0 && <PublishCard />}
       {(floors ?? []).length > 0 && <ClosuresCard />}
 
-      <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard icon={Building} label="Floors" value={stats.floorCount} detail={`Default floor ${building?.default_floor ?? '—'}`} />
         <StatCard icon={MapPin} label="Total nodes" value={stats.totalNodes} detail={`${stats.destinations} destinations`} />
         <StatCard icon={Route} label="Connections" value={stats.totalEdges} detail={`${stats.closedPassages} closed`} />
@@ -243,7 +243,7 @@ export default function Dashboard() {
         />
       </div>
 
-      <div className="mb-6 grid gap-4 md:grid-cols-2">
+      <div className="mb-6 grid grid-cols-1 gap-4 md:grid-cols-2">
         <StatCard icon={Clock} label="Last updated" value={formatTimestamp(stats.lastUpdated)} />
         <StatCard
           icon={Layers}
@@ -256,7 +256,7 @@ export default function Dashboard() {
       <MapHealthCard building={building} floors={floors} />
       {(floors ?? []).length > 0 && <TimetableCard />}
 
-      <div className="grid gap-6 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         <ElevatorControls floors={floors} onToggle={setElevatorOutOfService} />
         <PassageControls floors={floors} onToggle={setEdgeOutOfService} />
       </div>
