@@ -5,8 +5,9 @@ import {
   CirclePlus, Info, Link2, LoaderCircle, MousePointer2, Move, Plus, Redo2, RotateCcw, Ruler, Save, Search, Spline, Trash,
   Undo2, Unlink,
 } from 'lucide-react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useAdminData } from './AdminDataContext';
+import { hasUnpublishedChanges, isPublished } from '../../services/publishService';
 import EditorCanvas from './EditorCanvas';
 import FloorPlanPanel from './FloorPlanPanel';
 import ScaleCalibrationPanel from './ScaleCalibrationPanel';
@@ -991,6 +992,11 @@ export default function Editor() {
             >
               {statusText}
             </p>
+            {!dirty && isPublished(building) && hasUnpublishedChanges(building) && (
+              <Link to="/admin/dashboard" className="text-sm font-semibold text-blue-800 underline hover:text-blue-900">
+                Saved but not published: publish on the Dashboard
+              </Link>
+            )}
             <button type="button" onClick={discard} disabled={!dirty} className={BUTTON.secondary}>
               <RotateCcw aria-hidden="true" className="h-4 w-4" />
               Discard

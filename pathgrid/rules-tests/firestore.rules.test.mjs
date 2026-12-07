@@ -897,3 +897,80 @@ describe('Activity log', () => {
     await assertFails(deleteDoc(doc(listedAdminDb(), 'activity/a1')));
   });
 });
+
+describe('Draft and publish (versions)', () => {
+  const NOW = '2026-12-08T10:00:00.000Z';
+  const editorDb = () => env.authenticatedContext('editor-1', { email: 'editor@university.edu', email_verified: true }).firestore();
+  const meta = (version, extra = {}) => ({
+    building_id: 'ENG_MAIN', version, published_at: NOW, published_by: 'facilities@university.edu', note: '', building: { building_name: 'Engineering' }, floor_numbers: [1], ...extra,
+  });
+  const floorDoc = (version, extra = {}) => ({
+    building_id: 'ENG_MAIN', version, floor_number: 1, floor_plan_image_url: '', graph_topology: { nodes: [], edges: [] }, ...extra,
+  });
+  /** The exact writes of dbService.publishBuilding. */
+  const publish = (db, version = 1, overrides = {}) => runTransaction(db, async (tx) => {
+    await tx.get(doc(db, 'buildings/ENG_MAIN'));
+    tx.set(doc(db, `building_versions/ENG_MAIN__v${version}`), overrides.meta ?? meta(version));
+    tx.set(doc(db, overrides.floorPath ?? `building_version_floors/ENG_MAIN__v${version}__FL01`), overrides.floor ?? floorDoc(version));
+    tx.update(doc(db, 'buildings/ENG_MAIN'), {
+      published_version: overrides.pointer ?? version, latest_version: version, published_at: NOW, published_by: 'x', isMapUpdated: true, last_updated_timestamp: NOW,
+    });
+  });
+
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'admins/editor-1'), { email: 'editor@university.edu', role: 'editor' });
+    });
+  });
+
+  test('admins publish; visitors read the published version', async () => {
+    await assertFails(publish(userDb()));
+    await assertSucceeds(publish(listedAdminDb()));
+    await assertSucceeds(getDoc(doc(publicDb(), 'building_versions/ENG_MAIN__v1')));
+    await assertSucceeds(getDoc(doc(publicDb(), 'building_version_floors/ENG_MAIN__v1__FL01')));
+  });
+
+  test('editors publish only buildings they edit', async () => {
+    await assertFails(publish(editorDb()));
+    await env.withSecurityRulesDisabled(async (context) => {
+      await updateDoc(doc(context.firestore(), 'buildings/ENG_MAIN'), { editors: ['editor-1'] });
+    });
+    await assertSucceeds(publish(editorDb()));
+  });
+
+  test('versions cannot be changed, and only super admins delete them', async () => {
+    await assertSucceeds(publish(listedAdminDb()));
+    await assertFails(updateDoc(doc(listedAdminDb(), 'building_versions/ENG_MAIN__v1'), { note: 'rewritten' }));
+    await assertFails(setDoc(doc(listedAdminDb(), 'building_versions/ENG_MAIN__v1'), meta(1, { note: 'rewritten' })));
+    await env.withSecurityRulesDisabled(async (context) => {
+      await updateDoc(doc(context.firestore(), 'buildings/ENG_MAIN'), { editors: ['editor-1'] });
+    });
+    await assertFails(deleteDoc(doc(editorDb(), 'building_versions/ENG_MAIN__v1')));
+    await assertSucceeds(deleteDoc(doc(listedAdminDb(), 'building_version_floors/ENG_MAIN__v1__FL01')));
+  });
+
+  test('ids, fields and the published pointer must match real versions', async () => {
+    const db = listedAdminDb();
+    await assertFails(publish(db, 1, { meta: meta(2) }));
+    await assertFails(publish(db, 1, { floorPath: 'building_version_floors/ENG_MAIN__v1__FL02' }));
+    await assertFails(publish(db, 1, { floor: floorDoc(1, { graph_topology: 'x' }) }));
+    await assertFails(publish(db, 1, { meta: meta(1, { extra: true }) }));
+    await assertFails(publish(db, 1, { pointer: 7 }));
+    await assertSucceeds(publish(db, 1));
+  });
+
+  test('restoring points visitors at an older version (restoreBuildingVersion batch)', async () => {
+    await assertSucceeds(publish(listedAdminDb(), 1));
+    await assertSucceeds(publish(listedAdminDb(), 2));
+    const db = listedAdminDb();
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'floors/ENG_MAIN_FL01'), {
+      building_id: 'ENG_MAIN', floor_number: 1, floor_plan_image_url: '', graph_topology: { nodes: [], edges: [] },
+    });
+    batch.update(doc(db, 'buildings/ENG_MAIN'), {
+      published_version: 1, published_at: NOW, published_by: 'x', isMapUpdated: true, last_updated_timestamp: NOW,
+    });
+    await assertSucceeds(batch.commit());
+    await assertFails(updateDoc(doc(db, 'buildings/ENG_MAIN'), { published_version: 9 }));
+  });
+});
