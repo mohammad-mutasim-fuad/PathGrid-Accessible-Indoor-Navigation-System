@@ -1,7 +1,12 @@
-import { useId, useMemo, useState } from 'react';
+import {
+  useEffect, useId, useMemo, useState,
+} from 'react';
 import { GraduationCap, Search } from 'lucide-react';
 import { describePlace, searchPlaces } from '../services/placeSearch';
 import { describeSession, searchCourses } from '../services/timetable';
+
+/** How long a search must find nothing before it counts as "nothing found". */
+const EMPTY_SEARCH_DELAY_MS = 1500;
 
 /**
  * "Find a place" search (roadmap step 8): an accessible combobox over the
@@ -16,9 +21,11 @@ import { describeSession, searchCourses } from '../services/timetable';
  * @param {(id: string) => void} props.onSelect
  * @param {{ buildingId: string, entries: object[] }[]} [props.timetables]
  * @param {(buildingId: string, nodeId: string) => string} [props.toLocationId] - timetable room -> location id
+ * @param {(term: string, found: boolean) => void} [props.onSearchResult] - for anonymous usage numbers:
+ *   a search that led to a choice, or one that found nothing (after a pause in typing)
  */
 export default function PlaceSearch({
-  locations, onSelect, timetables = [], toLocationId = (buildingId, nodeId) => nodeId,
+  locations, onSelect, timetables = [], toLocationId = (buildingId, nodeId) => nodeId, onSearchResult,
 }) {
   const inputId = useId();
   const listId = useId();
@@ -39,10 +46,19 @@ export default function PlaceSearch({
     return [...courses, ...places];
   }, [locations, query, timetables, toLocationId]);
   const showList = open && query.trim() !== '';
+
+  // A search that still finds nothing after a pause in typing is worth knowing about.
+  const nothingFound = query.trim().length >= 2 && results.length === 0;
+  useEffect(() => {
+    if (!nothingFound || !onSearchResult) return undefined;
+    const timer = setTimeout(() => onSearchResult(query, false), EMPTY_SEARCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [nothingFound, query, onSearchResult]);
   const optionId = (index) => `${listId}-option-${index}`;
 
   const choose = (item) => {
     const { location } = item;
+    if (query.trim()) onSearchResult?.(query, true);
     onSelect(location.id);
     setQuery('');
     setOpen(false);

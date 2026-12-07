@@ -16,6 +16,7 @@ import {
   saveClosures,
   listReports,
   updateReportStatus,
+  listUsage,
   getTimetable,
   saveTimetable,
   removeTimetable,
@@ -62,6 +63,30 @@ import {
 } from './distance';
 import mockMapData from '../data/mockMapData.json';
 import mockTimetable from '../data/mockTimetable.json';
+import { localDay } from './closures';
+
+/** Sample usage numbers for demo sessions: a few days of searches, routes and scans. */
+const demoUsage = () => {
+  const day = (daysAgo) => {
+    const date = new Date();
+    date.setDate(date.getDate() - daysAgo);
+    return localDay(date);
+  };
+  const rows = [
+    [0, 'search', 'cafeteria', 9], [1, 'search', 'cafeteria', 6], [3, 'search', 'cafeteria', 4],
+    [0, 'search', 'lecture hall 101', 5], [2, 'search', 'cse 101', 7], [1, 'search', 'restroom', 3],
+    [0, 'search_empty', 'library', 6], [2, 'search_empty', 'library', 3], [1, 'search_empty', 'printer', 4],
+    [5, 'search_empty', 'prayer room', 2],
+    [0, 'route', 'N100>N104', 12], [1, 'route', 'N100>N102', 8], [3, 'route', 'N199>N301', 5],
+    [0, 'route_failed', 'N199>N306', 3], [4, 'route_failed', 'N107>N303', 1],
+    [0, 'navigation', 'N104', 7], [2, 'navigation', 'N301', 3],
+    [0, 'qr_scan', 'N100', 11], [1, 'qr_scan', 'N100', 6], [2, 'qr_scan', 'F1_ELEV_1', 4], [6, 'qr_scan', 'N199', 2],
+    [20, 'search', 'cafeteria', 15], [25, 'qr_scan', 'N100', 9],
+  ];
+  return rows.map(([daysAgo, metric, key, count]) => ({
+    building_id: 'ENG_MAIN', day: day(daysAgo), metric, key, count,
+  }));
+};
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
@@ -145,6 +170,8 @@ export const liveAdminRepository = Object.freeze({
   saveClosures: (buildingId, closures, summary) => saveClosures(buildingId, closures, summary),
   /* Problem reports from visitors */
   listReports: (buildingIds) => listReports(buildingIds),
+  /* Anonymous usage numbers (visitors write them; admins read). */
+  listUsage: (buildingId, fromDay) => listUsage(buildingId, fromDay),
   updateReportStatus: (report, status, handledBy) => updateReportStatus(report, status, handledBy),
   /* Timetables ("find my class") */
   getTimetable: (buildingId) => getTimetable(buildingId),
@@ -209,6 +236,8 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
       id: 'R2', building_id: 'ENG_MAIN', category: 'accessibility', message: 'The ramp at the side entrance is too steep for my wheelchair.', place_name: 'Side Entrance (East, steps)', floor: 1, node_id: 'N199', contact: 'visitor@example.com', status: 'new', created_at: new Date(Date.now() - 86400000),
     },
   ]).map((report) => ({ ...report }));
+  // Usage counters, like the live `usage_counts` collection (sample numbers over recent days).
+  const usage = clone(seed.usage ?? demoUsage());
   const log = (action, target, summary) => {
     activity.unshift({
       id: `A${activity.length + 1}`, uid: 'demo-admin', email: 'demo@pathgrid.local', action, target, summary, at: new Date(),
@@ -352,6 +381,8 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
       timetables.delete(buildingId);
       log('timetable.remove', buildingId, 'Removed the timetable');
     },
+    /** Usage counters from `fromDay` on (seeded with sample numbers). */
+    listUsage: async (buildingId, fromDay) => clone(usage.filter((row) => row.building_id === buildingId && row.day >= fromDay)),
     /** Reports from visitors (seeded for demo sessions; visitors write to Firestore). */
     listReports: async (buildingIds = null) => reports
       .filter((report) => buildingIds === null || buildingIds.includes(report.building_id))

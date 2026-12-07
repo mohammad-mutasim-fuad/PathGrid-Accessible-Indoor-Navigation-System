@@ -13,6 +13,7 @@ import Admins from './Admins';
 import Reports from './Reports';
 import SiteEditor from './SiteEditor';
 import SignSheet from './SignSheet';
+import Usage from './Usage';
 
 /**
  * All /admin/* routes. Loaded lazily from App.jsx so the admin portal (and
@@ -41,6 +42,7 @@ export default function AdminRoutes() {
           <Route path="settings" element={<Settings />} />
           <Route path="admins" element={<Admins />} />
           <Route path="reports" element={<Reports />} />
+          <Route path="usage" element={<Usage />} />
         </Route>
         {/* Printable signs: full page, without the admin sidebar. */}
         <Route

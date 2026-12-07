@@ -107,6 +107,16 @@ Then choose the size: a full A4 page, or half a page with two per sheet. **Open 
 
 Each sign has a large QR code (high error correction, so it still scans when scuffed), the place name and floor, short instructions, and the web address for anyone who can't scan.
 
+## Usage numbers
+
+The admin **Usage** page shows how visitors use a building's map over the last 7 or 30 days:
+
+- routes found, navigation started, QR signs scanned and routes that failed;
+- **searches that found nothing**: places that are missing, or named differently from what visitors type;
+- top searches, routes that couldn't be found, and scans per sign.
+
+**Privacy:** only counts are stored (`usage_counts` in Firestore). There's no account, device ID or time of day. Search text that looks like an email address or phone number is never recorded, and each phone counts a thing once per visit. The security rules let anyone add exactly 1 to a counter of an existing building, and only that building's admins can read them. The Help page tells visitors about this.
+
 ## Find my class
 
 On the Dashboard's **Find my class (timetable)** card, upload the building's timetable as a CSV file. There's a template to download; the columns are course code, course title, room, day, start and end.

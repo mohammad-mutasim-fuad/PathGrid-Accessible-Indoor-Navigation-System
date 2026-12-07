@@ -227,6 +227,7 @@ function DirectionsList({ steps, onStepSelect }) {
  * @param {{ key: string, text: string }[]} [props.destinationNotices] - notices about the chosen destination
  * @param {{ buildingId: string, entries: object[] }[]} [props.timetables] - for course-code search
  * @param {(buildingId: string, nodeId: string) => string} [props.toLocationId]
+ * @param {(term: string, found: boolean) => void} [props.onSearchResult] - anonymous usage numbers
  */
 /** Id of the route panel (the visitor page's "Skip to route planner" target). */
 export const ROUTE_PANEL_ID = 'route-panel';
@@ -252,6 +253,7 @@ export default function RoomSelector({
   destinationNotices = [],
   timetables = [],
   toLocationId,
+  onSearchResult,
   routeFloorCount = 0,
   routeError = '',
   onStepSelect,
@@ -380,7 +382,7 @@ export default function RoomSelector({
         )}
 
         <div className="mb-3">
-          <PlaceSearch locations={locations} onSelect={onTargetChange} timetables={timetables} toLocationId={toLocationId} />
+          <PlaceSearch locations={locations} onSelect={onTargetChange} timetables={timetables} toLocationId={toLocationId} onSearchResult={onSearchResult} />
           {quickActions.length > 0 && (
             <div role="group" aria-label="Quick destinations" className="mt-2 flex flex-wrap gap-2">
               {quickActions.map((action) => (

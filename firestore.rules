@@ -437,6 +437,30 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
+    // ------------------------------------------------------- usage numbers
+
+    // Anonymous counters (no visitor data): anyone may add exactly 1 to a
+    // counter of an existing building; only its admins may read them.
+    function isValidUsageCounter(data) {
+      return data.keys().hasOnly(['building_id', 'day', 'metric', 'key', 'count'])
+        && data.keys().hasAll(['building_id', 'day', 'metric', 'key', 'count'])
+        && data.building_id is string && exists(buildingPath(data.building_id))
+        && data.day is string && data.day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.metric in ['search', 'search_empty', 'route', 'route_failed', 'navigation', 'qr_scan']
+        && data.key is string && data.key.size() >= 1 && data.key.size() <= 60
+        && data.count is int;
+    }
+
+    match /usage_counts/{counterId} {
+      allow create: if isValidUsageCounter(request.resource.data)
+        && request.resource.data.count == 1;
+      allow update: if isValidUsageCounter(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['count'])
+        && request.resource.data.count == resource.data.count + 1;
+      allow read: if isAdmin() && canEditBuildingBefore(resource.data.building_id);
+      allow delete: if isSuperAdmin();
+    }
+
     // Deny everything not explicitly allowed above.
     match /{document=**} {
       allow read, write: if false;

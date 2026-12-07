@@ -14,12 +14,18 @@
 import {
   collection,
   doc,
+  documentId,
+  endAt,
   getDoc,
   getDocs,
+  increment,
   onSnapshot,
+  orderBy,
   query,
   runTransaction,
   serverTimestamp,
+  setDoc,
+  startAt,
   where,
   writeBatch,
 } from 'firebase/firestore';
@@ -42,6 +48,7 @@ import { logActivity } from './activityLog';
 import { applyClosures, CLOSURE_KINDS, MAX_CLOSURES } from './closures';
 import { REPORT_STATUSES, REPORTS_COLLECTION } from './reports';
 import { MAX_ENTRIES, TIMETABLES_COLLECTION } from './timetable';
+import { USAGE_COLLECTION } from './usage';
 import mockTimetable from '../data/mockTimetable.json';
 import {
   buildVersion, isPublished, nextVersion, versionDocId, versionFloorDocId, VERSION_FLOORS_COLLECTION, VERSIONS_COLLECTION,
@@ -555,6 +562,39 @@ export const updateReportStatus = async (report, status, handledBy = '') => {
     action: 'report.status', target: report.building_id, summary: `Report "${String(report.message).slice(0, 60)}" marked ${status.replace('_', ' ')}`,
   });
   await batch.commit();
+};
+
+/* ------------------------------------------------------------------------- */
+/* Anonymous usage numbers                                                    */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * Adds 1 to a usage counter (event from usage.usageEvent). Creates it at 1
+ * the first time. Does nothing without Firebase (demo and tests).
+ */
+export const recordUsage = async (event) => {
+  if (!isFirebaseConfigured || !event) return;
+  await setDoc(doc(db, USAGE_COLLECTION, event.id), {
+    building_id: event.building_id, day: event.day, metric: event.metric, key: event.key, count: increment(1),
+  }, { merge: true });
+};
+
+/**
+ * A building's usage counters from `fromDay` ("YYYY-MM-DD") on. Ids start
+ * with "{building}__{day}", so a document-id range picks the days; the
+ * building filter lets the security rules check the reader.
+ */
+export const listUsage = async (buildingId, fromDay) => {
+  assertBuildingId(buildingId);
+  const firestore = requireDb();
+  const snap = await getDocs(query(
+    collection(firestore, USAGE_COLLECTION),
+    where('building_id', '==', buildingId),
+    orderBy(documentId()),
+    startAt(`${buildingId}__${fromDay}`),
+    endAt(`${buildingId}__`),
+  ));
+  return snap.docs.map((d) => d.data());
 };
 
 /* ------------------------------------------------------------------------- */
