@@ -52,6 +52,14 @@ Visitors see the **published version** of a building, not the map admins are edi
 
 A building that has never been published is shown to visitors as it is edited, which was the behaviour before publishing existed. Floor plan images are not versioned: a restored version uses the current image of each floor.
 
+## Closures and notices
+
+The Dashboard's **Closures & notices** card closes an elevator or a corridor for a while, or shows visitors a notice about a place or the whole building (for example "Library closed today for an event").
+
+- **Live at once:** closures apply to visitors immediately, with no publishing needed.
+- **Routes avoid them:** routes go around closed elevators and paths, and a notice about a visitor's destination is pointed out to them.
+- **They end on their own:** after the chosen last day a closure is no longer applied, and nothing needs switching back on. **End now** stops one early.
+
 ## Admins and roles
 
 Signing in is not enough to change anything: the Firestore rules check the account's role.

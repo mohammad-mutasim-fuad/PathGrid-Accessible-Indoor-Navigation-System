@@ -10,6 +10,7 @@ import NavigationMode from '../components/NavigationMode';
 import QrScanner from '../components/QrScanner';
 import { parseScannedCode, resolveScannedStart, SCAN_MESSAGES } from '../services/qrScan';
 import { buildNavigationSteps, stepSegments } from '../services/navigationSteps';
+import { buildVisitorNotices } from '../services/closures';
 import { findNearest, findShortestPath } from '../services/aStarEngine';
 import {
   getFloorPlan, listBuildings, loadBuildingGraph, loadCampusForBuilding, subscribeToMapUpdates,
@@ -226,6 +227,18 @@ export default function NavigationPage() {
     if (!routeRequest || !graph) return null;
     return findShortestPath(graph, routeRequest.start, routeRequest.target, routeRequest.wheelchair);
   }, [routeRequest, graph]);
+
+  // Temporary closures and notices of the building (or every campus building).
+  const notices = useMemo(() => buildVisitorNotices(campusMode
+    ? [...site.buildings.values()].filter(({ building }) => building.building_id !== SITE_ID)
+    : (buildingData ? [buildingData] : [])), [campusMode, site, buildingData]);
+  const destinationNotices = useMemo(() => {
+    const target = targetNodeId ? nodeById.get(targetNodeId) : null;
+    if (!target) return [];
+    const localId = target.local_id ?? target.id;
+    const buildingOf = target.building_id ?? homeBuildingId;
+    return notices.filter((notice) => notice.place === localId && (!campusMode || notice.buildingId === buildingOf));
+  }, [notices, targetNodeId, nodeById, homeBuildingId, campusMode]);
 
   const route = routeResult?.found ? routeResult : null;
   const navSteps = useMemo(() => buildNavigationSteps(route), [route]);
@@ -498,6 +511,8 @@ export default function NavigationPage() {
               <RoomSelector
                 onStartNavigation={handleStartNavigation}
                 onScanSign={() => setScannerOpen(true)}
+                notices={notices}
+                destinationNotices={destinationNotices}
                 qrStartNodeId={qrStartId}
                 quickActions={quickActions}
                 shareUrl={shareUrl}

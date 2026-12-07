@@ -38,6 +38,7 @@ import {
   newBuildingDocuments, removeBuildingFromCampus, validateBuildingDetails, validateNewBuilding,
 } from './buildingService';
 import { logActivity } from './activityLog';
+import { applyClosures, CLOSURE_KINDS, MAX_CLOSURES } from './closures';
 import {
   buildVersion, isPublished, nextVersion, versionDocId, versionFloorDocId, VERSION_FLOORS_COLLECTION, VERSIONS_COLLECTION,
   visitorMapStamp,
@@ -380,16 +381,18 @@ export const loadBuildingGraph = async (buildingId) => {
     if (isPublished(building)) {
       const published = await loadPublishedVersion(buildingId, building.published_version);
       if (published) {
+        // Temporary closures live on the building and apply without publishing.
+        const open = applyClosures(published.floors, building.closures);
         return {
           building: { ...building, ...published.building },
-          floors: published.floors,
-          graph: buildBuildingGraph(published.floors, published.building.transition_weights),
+          floors: open,
+          graph: buildBuildingGraph(open, published.building.transition_weights),
           source: 'firestore',
           version: building.published_version,
         };
       }
     }
-    const floors = await getBuildingFloors(buildingId);
+    const floors = applyClosures(await getBuildingFloors(buildingId), building.closures);
     return {
       building,
       floors,
@@ -452,6 +455,22 @@ export const subscribeToMapUpdates = (buildingId, onMapUpdated, onError) => {
     },
     onError,
   );
+};
+
+/**
+ * Replaces the building's temporary closures and notices (see closures.js).
+ * They take effect for visitors at once and are not part of publishing, so
+ * this does not count as an unpublished map change.
+ */
+export const saveClosures = async (buildingId, closures, summary = 'Updated closures') => {
+  assertBuildingId(buildingId);
+  if (!Array.isArray(closures) || closures.length > MAX_CLOSURES) throw new RangeError(`At most ${MAX_CLOSURES} closures.`);
+  if (closures.some((c) => !c?.id || !CLOSURE_KINDS.includes(c.kind))) throw new TypeError('Every closure needs an id and a kind.');
+  const firestore = requireDb();
+  const batch = writeBatch(firestore);
+  batch.update(buildingRef(firestore, buildingId), { closures, closures_updated_at: new Date().toISOString() });
+  logActivity(batch, firestore, { action: 'building.closures', target: buildingId, summary });
+  await batch.commit();
 };
 
 /* ------------------------------------------------------------------------- */

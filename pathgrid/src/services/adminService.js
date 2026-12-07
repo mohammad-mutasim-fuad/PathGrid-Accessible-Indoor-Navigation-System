@@ -13,6 +13,7 @@ import {
   listBuildingVersions,
   publishBuilding,
   restoreBuildingVersion,
+  saveClosures,
   deleteBuilding,
   deleteCampus,
   deleteFloor,
@@ -134,6 +135,8 @@ export const liveAdminRepository = Object.freeze({
   publishBuilding: (buildingId, options) => publishBuilding(buildingId, options),
   listBuildingVersions: (buildingId) => listBuildingVersions(buildingId),
   restoreBuildingVersion: (buildingId, version, options) => restoreBuildingVersion(buildingId, version, options),
+  /* Temporary closures and notices (live at once, not published) */
+  saveClosures: (buildingId, closures, summary) => saveClosures(buildingId, closures, summary),
   /** Creates the next floor (empty graph) and updates total_floors. Resolves to its number. */
   addFloor: (buildingId) => addFloor(buildingId),
   /** Deletes a floor and updates total_floors / default_floor atomically. */
@@ -313,6 +316,13 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
       });
       log('building.delete', buildingId, `Deleted the building and its ${floors.length} floor${floors.length === 1 ? '' : 's'}`);
       return { deletedFloors: floors.length, campuses };
+    },
+    /** Mirrors dbService.saveClosures in memory. */
+    saveClosures: async (buildingId, closures, summary = 'Updated closures') => {
+      const building = findBuilding(buildingId);
+      building.closures = clone(closures);
+      building.closures_updated_at = new Date().toISOString();
+      log('building.closures', buildingId, summary);
     },
     /** Mirrors dbService.publishBuilding in memory. */
     publishBuilding: async (buildingId, { note = '', publishedBy = '' } = {}) => {

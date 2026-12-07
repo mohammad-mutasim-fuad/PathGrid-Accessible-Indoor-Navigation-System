@@ -96,8 +96,12 @@ export const hasUnpublishedChanges = (building) => {
 
 /**
  * What a visitor's map should watch for: the published version when there
- * is one, otherwise the last change (unpublished buildings show live edits).
+ * is one, otherwise the last change (unpublished buildings show live
+ * edits), plus changes to temporary closures.
  */
-export const visitorMapStamp = (building) => (isPublished(building)
-  ? `v${building.published_version}`
-  : building?.last_updated_timestamp ?? null);
+export const visitorMapStamp = (building) => {
+  if (!building) return null;
+  const map = isPublished(building) ? `v${building.published_version}` : building.last_updated_timestamp ?? '';
+  // Temporary closures change routes too, without publishing.
+  return building.closures_updated_at ? `${map}|${building.closures_updated_at}` : map || null;
+};

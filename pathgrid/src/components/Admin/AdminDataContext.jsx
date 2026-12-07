@@ -244,6 +244,12 @@ export function AdminDataProvider({ children }) {
     return result;
   }, [repository, buildingId, refresh]);
 
+  /** Replaces the building's temporary closures (live for visitors at once). */
+  const saveClosures = useCallback(async (closures, summary) => {
+    await repository.saveClosures(buildingId, closures, summary);
+    await refresh();
+  }, [repository, buildingId, refresh]);
+
   /* Admins, roles and activity (super admins; the rules refuse anyone else). */
   const listAdmins = useCallback(() => repository.listAdmins(), [repository]);
   const listInvites = useCallback(() => repository.listInvites(), [repository]);
@@ -283,6 +289,7 @@ export function AdminDataProvider({ children }) {
     publishBuilding,
     listBuildingVersions,
     restoreBuildingVersion,
+    saveClosures,
     listAdmins,
     listInvites,
     addAdmin,
@@ -310,7 +317,7 @@ export function AdminDataProvider({ children }) {
     repository.mode, profile, allBuildings, buildings, buildingId, data, status, error, refresh, retry,
     setElevatorOutOfService, setEdgeOutOfService, saveFloorTopology, seedSampleData, addFloor, deleteFloor,
     createBuilding, updateBuildingDetails, deleteBuilding,
-    publishBuilding, listBuildingVersions, restoreBuildingVersion,
+    publishBuilding, listBuildingVersions, restoreBuildingVersion, saveClosures,
     listAdmins, listInvites, addAdmin, updateAdminRole, removeAdmin, cancelInvite, listActivity,
     setBuildingEditors, setCampusEditors,
     getFloorPlan, uploadFloorPlan, removeFloorPlan, setBuildingScale, saveTransitionWeights,
