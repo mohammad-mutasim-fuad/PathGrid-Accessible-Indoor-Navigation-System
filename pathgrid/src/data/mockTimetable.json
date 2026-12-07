@@ -1,0 +1,12 @@
+{
+  "ENG_MAIN": [
+    { "code": "CSE 101", "title": "Introduction to Computing", "room": "Lecture Hall 101", "node_id": "N102", "day": 1, "start": "09:00", "end": "10:30" },
+    { "code": "CSE 101", "title": "Introduction to Computing", "room": "Lecture Hall 101", "node_id": "N102", "day": 3, "start": "09:00", "end": "10:30" },
+    { "code": "CSE 205", "title": "Computer Networks", "room": "Lab 203 - Networks", "node_id": "N203", "day": 2, "start": "11:00", "end": "12:30" },
+    { "code": "CSE 205", "title": "Computer Networks", "room": "Lab 203 - Networks", "node_id": "N203", "day": 4, "start": "11:00", "end": "12:30" },
+    { "code": "ROB 310", "title": "Robotics Studio", "room": "Robotics Lab 302", "node_id": "N302", "day": 1, "start": "14:00", "end": "16:00" },
+    { "code": "ROB 310", "title": "Robotics Studio", "room": "Robotics Lab 302", "node_id": "N302", "day": 5, "start": "14:00", "end": "16:00" },
+    { "code": "ENG 210", "title": "Technical Writing", "room": "Seminar Room 301", "node_id": "N301", "day": 2, "start": "13:00", "end": "14:15" },
+    { "code": "ENG 210", "title": "Technical Writing", "room": "Seminar Room 301", "node_id": "N301", "day": 4, "start": "13:00", "end": "14:15" }
+  ]
+}

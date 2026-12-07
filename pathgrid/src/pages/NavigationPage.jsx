@@ -14,7 +14,7 @@ import { buildNavigationSteps, stepSegments } from '../services/navigationSteps'
 import { buildVisitorNotices } from '../services/closures';
 import { findNearest, findShortestPath } from '../services/aStarEngine';
 import {
-  getFloorPlan, listBuildings, loadBuildingGraph, loadCampusForBuilding, subscribeToMapUpdates,
+  getFloorPlan, getTimetable, listBuildings, loadBuildingGraph, loadCampusForBuilding, subscribeToMapUpdates,
 } from '../services/dbService';
 import { campusNodeId, createCampusSite } from '../services/campusGraph';
 import { SITE_ID } from '../services/campusService';
@@ -92,6 +92,8 @@ export default function NavigationPage() {
   const [navIndex, setNavIndex] = useState(null);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  // Timetables of the buildings on the map, for course-code search.
+  const [timetables, setTimetables] = useState([]);
   const [reloadKey, setReloadKey] = useState(0);
 
   const facilityUpdateRef = useRef(false);
@@ -229,6 +231,25 @@ export default function NavigationPage() {
     if (!routeRequest || !graph) return null;
     return findShortestPath(graph, routeRequest.start, routeRequest.target, routeRequest.wheelchair);
   }, [routeRequest, graph]);
+
+  // "Find my class": load the timetables once the buildings are known.
+  const timetableKey = campusMode
+    ? [...site.buildings.keys()].filter((id) => id !== SITE_ID).sort().join('|')
+    : homeBuildingId ?? '';
+  useEffect(() => {
+    if (!timetableKey) return undefined;
+    let cancelled = false;
+    Promise.all(timetableKey.split('|').map(async (buildingId) => ({ buildingId, entries: await getTimetable(buildingId) })))
+      .then((loaded) => {
+        if (!cancelled) setTimetables(loaded.filter((t) => t.entries.length > 0));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [timetableKey]);
+  const toLocationId = useCallback(
+    (buildingId, nodeId) => (campusMode ? campusNodeId(buildingId, nodeId) : nodeId),
+    [campusMode],
+  );
 
   // Temporary closures and notices of the building (or every campus building).
   const notices = useMemo(() => buildVisitorNotices(campusMode
@@ -516,6 +537,8 @@ export default function NavigationPage() {
                 onScanSign={() => setScannerOpen(true)}
                 notices={notices}
                 destinationNotices={destinationNotices}
+                timetables={timetables}
+                toLocationId={toLocationId}
                 qrStartNodeId={qrStartId}
                 quickActions={quickActions}
                 shareUrl={shareUrl}

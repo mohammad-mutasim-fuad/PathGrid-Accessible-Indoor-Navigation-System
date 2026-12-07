@@ -16,6 +16,9 @@ import {
   saveClosures,
   listReports,
   updateReportStatus,
+  getTimetable,
+  saveTimetable,
+  removeTimetable,
   deleteBuilding,
   deleteCampus,
   deleteFloor,
@@ -58,6 +61,7 @@ import {
   MAX_UNITS_PER_METER, MIN_UNITS_PER_METER, rescaleTopology,
 } from './distance';
 import mockMapData from '../data/mockMapData.json';
+import mockTimetable from '../data/mockTimetable.json';
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
@@ -142,6 +146,10 @@ export const liveAdminRepository = Object.freeze({
   /* Problem reports from visitors */
   listReports: (buildingIds) => listReports(buildingIds),
   updateReportStatus: (report, status, handledBy) => updateReportStatus(report, status, handledBy),
+  /* Timetables ("find my class") */
+  getTimetable: (buildingId) => getTimetable(buildingId),
+  saveTimetable: (buildingId, entries, updatedBy) => saveTimetable(buildingId, entries, updatedBy),
+  removeTimetable: (buildingId) => removeTimetable(buildingId),
   /** Creates the next floor (empty graph) and updates total_floors. Resolves to its number. */
   addFloor: (buildingId) => addFloor(buildingId),
   /** Deletes a floor and updates total_floors / default_floor atomically. */
@@ -190,6 +198,8 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
   let adminCounter = 0;
   // Published versions by "<building>#<version>": { version, floors }.
   const versions = new Map();
+  // Timetables, like the live `timetables` collection.
+  const timetables = new Map(Object.entries(clone(seed.timetables ?? mockTimetable)));
   // Visitor reports, like the live `reports` collection.
   const reports = (seed.reports ?? [
     {
@@ -330,6 +340,17 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
       });
       log('building.delete', buildingId, `Deleted the building and its ${floors.length} floor${floors.length === 1 ? '' : 's'}`);
       return { deletedFloors: floors.length, campuses };
+    },
+    /** Timetables by building (seeded with the sample one). */
+    getTimetable: async (buildingId) => clone(timetables.get(buildingId) ?? []),
+    saveTimetable: async (buildingId, entries) => {
+      findBuilding(buildingId);
+      timetables.set(buildingId, clone(entries));
+      log('timetable.save', buildingId, `Uploaded a timetable with ${entries.length} class sessions`);
+    },
+    removeTimetable: async (buildingId) => {
+      timetables.delete(buildingId);
+      log('timetable.remove', buildingId, 'Removed the timetable');
     },
     /** Reports from visitors (seeded for demo sessions; visitors write to Firestore). */
     listReports: async (buildingIds = null) => reports

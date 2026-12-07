@@ -77,6 +77,13 @@ Visitors can press **Report a problem** in the top bar. They say what went wrong
 - **Who sees what:** super admins see every report, and editors see only reports about their own buildings.
 - **Abuse limits:** the database rules accept only small, strictly shaped reports stamped with the server time, and each device can send a few reports per hour.
 
+## Find my class
+
+On the Dashboard's **Find my class (timetable)** card, upload the building's timetable as a CSV file. There's a template to download; the columns are course code, course title, room, day, start and end.
+
+- **Room matching:** each room is matched to a place on the map by room number or name. A preview lists any rooms or rows that couldn't be used before you save.
+- **Search:** visitors type a course code (for example "CSE 101") or a course title in **Find a place**. They see the class running now or next, and choosing it sets that room as the destination.
+
 ## Admins and roles
 
 Signing in is not enough to change anything: the Firestore rules check the account's role.

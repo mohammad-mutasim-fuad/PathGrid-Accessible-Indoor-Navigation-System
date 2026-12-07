@@ -387,6 +387,21 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // ----------------------------------------------------------- timetables
+
+    // "Find my class": public, edited by the building's admins.
+    match /timetables/{buildingId} {
+      allow read: if true;
+      allow create, update: if canEditBuildingAfter(buildingId)
+        && existsAfter(buildingPath(buildingId))
+        && request.resource.data.keys().hasOnly(['building_id', 'entries', 'updated_at', 'updated_by'])
+        && request.resource.data.building_id == buildingId
+        && request.resource.data.entries is list && request.resource.data.entries.size() <= 5000
+        && request.resource.data.updated_at is string && request.resource.data.updated_at.size() <= 40
+        && isOptionalString(request.resource.data, 'updated_by', 320);
+      allow delete: if isAdmin() && canEditBuildingBefore(buildingId);
+    }
+
     // ------------------------------------------------------------ reports
 
     // Visitors report problems without signing in: only this exact shape,

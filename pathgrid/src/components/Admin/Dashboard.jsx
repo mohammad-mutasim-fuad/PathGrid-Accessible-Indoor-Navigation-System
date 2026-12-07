@@ -7,6 +7,7 @@ import { useAdminData } from './AdminDataContext';
 import MapHealthCard from './MapHealthCard';
 import PublishCard from './PublishCard';
 import ClosuresCard from './ClosuresCard';
+import TimetableCard from './TimetableCard';
 import {
   formatTimestamp, listElevators, listFloorEdges, summarizeBuilding,
 } from '../../services/adminService';
@@ -253,6 +254,7 @@ export default function Dashboard() {
       </div>
 
       <MapHealthCard building={building} floors={floors} />
+      {(floors ?? []).length > 0 && <TimetableCard />}
 
       <div className="grid gap-6 xl:grid-cols-2">
         <ElevatorControls floors={floors} onToggle={setElevatorOutOfService} />

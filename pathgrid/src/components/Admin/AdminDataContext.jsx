@@ -259,6 +259,14 @@ export function AdminDataProvider({ children }) {
     [repository],
   );
 
+  /* Timetable of the selected building ("find my class"). */
+  const getTimetable = useCallback(() => repository.getTimetable(buildingId), [repository, buildingId]);
+  const saveTimetable = useCallback(
+    (entries) => repository.saveTimetable(buildingId, entries, profileRef.current?.email ?? ''),
+    [repository, buildingId],
+  );
+  const removeTimetable = useCallback(() => repository.removeTimetable(buildingId), [repository, buildingId]);
+
   /* Admins, roles and activity (super admins; the rules refuse anyone else). */
   const listAdmins = useCallback(() => repository.listAdmins(), [repository]);
   const listInvites = useCallback(() => repository.listInvites(), [repository]);
@@ -301,6 +309,9 @@ export function AdminDataProvider({ children }) {
     saveClosures,
     listReports,
     updateReportStatus,
+    getTimetable,
+    saveTimetable,
+    removeTimetable,
     listAdmins,
     listInvites,
     addAdmin,
@@ -329,6 +340,7 @@ export function AdminDataProvider({ children }) {
     setElevatorOutOfService, setEdgeOutOfService, saveFloorTopology, seedSampleData, addFloor, deleteFloor,
     createBuilding, updateBuildingDetails, deleteBuilding,
     publishBuilding, listBuildingVersions, restoreBuildingVersion, saveClosures, listReports, updateReportStatus,
+    getTimetable, saveTimetable, removeTimetable,
     listAdmins, listInvites, addAdmin, updateAdminRole, removeAdmin, cancelInvite, listActivity,
     setBuildingEditors, setCampusEditors,
     getFloorPlan, uploadFloorPlan, removeFloorPlan, setBuildingScale, saveTransitionWeights,

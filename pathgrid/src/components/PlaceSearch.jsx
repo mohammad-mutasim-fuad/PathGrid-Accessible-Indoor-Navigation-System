@@ -1,6 +1,7 @@
 import { useId, useMemo, useState } from 'react';
-import { Search } from 'lucide-react';
+import { GraduationCap, Search } from 'lucide-react';
 import { describePlace, searchPlaces } from '../services/placeSearch';
+import { describeSession, searchCourses } from '../services/timetable';
 
 /**
  * "Find a place" search (roadmap step 8): an accessible combobox over the
@@ -8,10 +9,17 @@ import { describePlace, searchPlaces } from '../services/placeSearch';
  * keyword; Arrow keys move, Enter picks, Escape closes.
  *
  * @param {object} props
+ * Course codes from the timetable ("CSE 101") are listed first: choosing
+ * one picks the room of its current or next class.
+ *
  * @param {object[]} props.locations - from routeUtils.getSelectableLocations()
  * @param {(id: string) => void} props.onSelect
+ * @param {{ buildingId: string, entries: object[] }[]} [props.timetables]
+ * @param {(buildingId: string, nodeId: string) => string} [props.toLocationId] - timetable room -> location id
  */
-export default function PlaceSearch({ locations, onSelect }) {
+export default function PlaceSearch({
+  locations, onSelect, timetables = [], toLocationId = (buildingId, nodeId) => nodeId,
+}) {
   const inputId = useId();
   const listId = useId();
   const [query, setQuery] = useState('');
@@ -19,16 +27,29 @@ export default function PlaceSearch({ locations, onSelect }) {
   const [active, setActive] = useState(0);
   const [announcement, setAnnouncement] = useState('');
 
-  const results = useMemo(() => searchPlaces(locations, query), [locations, query]);
+  const results = useMemo(() => {
+    const byId = new Map((locations ?? []).map((location) => [location.id, location]));
+    const now = new Date();
+    const courses = searchCourses(timetables, query, { now })
+      .map((course) => ({ course, location: byId.get(toLocationId(course.buildingId, course.session?.node_id)), now }))
+      .filter((item) => item.location)
+      .map((item) => ({ ...item, kind: 'course', key: `course:${item.course.buildingId}:${item.course.code}` }));
+    const places = searchPlaces(locations, query, { limit: courses.length > 0 ? 5 : 8 })
+      .map(({ location }) => ({ kind: 'place', location, key: `place:${location.id}` }));
+    return [...courses, ...places];
+  }, [locations, query, timetables, toLocationId]);
   const showList = open && query.trim() !== '';
   const optionId = (index) => `${listId}-option-${index}`;
 
-  const choose = (location) => {
+  const choose = (item) => {
+    const { location } = item;
     onSelect(location.id);
     setQuery('');
     setOpen(false);
     setActive(0);
-    setAnnouncement(`Destination set to ${location.label ?? location.name}.`);
+    setAnnouncement(item.kind === 'course'
+      ? `Destination set to ${location.label ?? location.name} for ${item.course.code} (${describeSession(item.course.session, item.now)}).`
+      : `Destination set to ${location.label ?? location.name}.`);
   };
 
   return (
@@ -47,7 +68,7 @@ export default function PlaceSearch({ locations, onSelect }) {
         aria-activedescendant={showList && results.length > 0 ? optionId(active) : undefined}
         autoComplete="off"
         value={query}
-        placeholder="Room number, name, department…"
+        placeholder={timetables.length > 0 ? 'Room, name or course code…' : 'Room number, name, department…'}
         onChange={(event) => {
           setQuery(event.target.value);
           setOpen(true);
@@ -66,7 +87,7 @@ export default function PlaceSearch({ locations, onSelect }) {
             setActive((i) => (i - 1 + results.length) % results.length);
           } else if (event.key === 'Enter' && showList && results.length > 0) {
             event.preventDefault();
-            choose(results[Math.min(active, results.length - 1)].location);
+            choose(results[Math.min(active, results.length - 1)]);
           } else if (event.key === 'Escape') {
             setOpen(false);
           }
@@ -80,22 +101,36 @@ export default function PlaceSearch({ locations, onSelect }) {
         hidden={!showList || results.length === 0}
         className="absolute inset-x-0 top-full z-30 mt-1 max-h-72 overflow-y-auto rounded-xl border border-slate-300 bg-white py-1 shadow-xl"
       >
-        {results.map(({ location }, index) => (
+        {results.map((item, index) => (
           <li
-            key={location.id}
+            key={item.key}
             id={optionId(index)}
             role="option"
             aria-selected={index === active}
             // mousedown (not click) so choosing does not lose focus first and close the list
             onMouseDown={(event) => {
               event.preventDefault();
-              choose(location);
+              choose(item);
             }}
             onMouseEnter={() => setActive(index)}
             className={`cursor-pointer px-3 py-2 ${index === active ? 'bg-blue-50' : ''}`}
           >
-            <span className="block font-semibold text-slate-900">{location.label ?? location.name}</span>
-            <span className="block text-sm text-slate-600">{describePlace(location)}</span>
+            {item.kind === 'course' ? (
+              <>
+                <span className="flex items-center gap-1.5 font-semibold text-slate-900">
+                  <GraduationCap aria-hidden="true" className="h-4 w-4 text-blue-700" />
+                  {`${item.course.code}${item.course.title ? ` · ${item.course.title}` : ''}`}
+                </span>
+                <span className="block text-sm text-slate-600">
+                  {`${describeSession(item.course.session, item.now)} · ${item.location.label ?? item.location.name}, ${describePlace(item.location)}`}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="block font-semibold text-slate-900">{item.location.label ?? item.location.name}</span>
+                <span className="block text-sm text-slate-600">{describePlace(item.location)}</span>
+              </>
+            )}
           </li>
         ))}
       </ul>

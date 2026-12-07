@@ -41,6 +41,8 @@ import {
 import { logActivity } from './activityLog';
 import { applyClosures, CLOSURE_KINDS, MAX_CLOSURES } from './closures';
 import { REPORT_STATUSES, REPORTS_COLLECTION } from './reports';
+import { MAX_ENTRIES, TIMETABLES_COLLECTION } from './timetable';
+import mockTimetable from '../data/mockTimetable.json';
 import {
   buildVersion, isPublished, nextVersion, versionDocId, versionFloorDocId, VERSION_FLOORS_COLLECTION, VERSIONS_COLLECTION,
   visitorMapStamp,
@@ -472,6 +474,46 @@ export const saveClosures = async (buildingId, closures, summary = 'Updated clos
   const batch = writeBatch(firestore);
   batch.update(buildingRef(firestore, buildingId), { closures, closures_updated_at: new Date().toISOString() });
   logActivity(batch, firestore, { action: 'building.closures', target: buildingId, summary });
+  await batch.commit();
+};
+
+/* ------------------------------------------------------------------------- */
+/* Timetables ("find my class")                                               */
+/* ------------------------------------------------------------------------- */
+
+/** A building's timetable entries ([] when none). Public: visitors search it. */
+export const getTimetable = async (buildingId) => {
+  assertBuildingId(buildingId);
+  if (!isFirebaseConfigured) return mockTimetable[buildingId] ?? [];
+  try {
+    const snap = await getDoc(doc(db, TIMETABLES_COLLECTION, buildingId));
+    return snap.exists() && Array.isArray(snap.data().entries) ? snap.data().entries : [];
+  } catch {
+    // Search simply has no classes when the timetable cannot be read.
+    return [];
+  }
+};
+
+/** Replaces a building's timetable (entries from timetable.matchRooms). */
+export const saveTimetable = async (buildingId, entries, updatedBy = '') => {
+  assertBuildingId(buildingId);
+  if (!Array.isArray(entries) || entries.length > MAX_ENTRIES) throw new RangeError(`A timetable can have at most ${MAX_ENTRIES} classes.`);
+  const firestore = requireDb();
+  const batch = writeBatch(firestore);
+  batch.set(doc(firestore, TIMETABLES_COLLECTION, buildingId), {
+    building_id: buildingId, entries, updated_at: new Date().toISOString(), updated_by: updatedBy,
+  });
+  logActivity(batch, firestore, { action: 'timetable.save', target: buildingId, summary: `Uploaded a timetable with ${entries.length} class sessions` });
+  await batch.commit();
+};
+
+/** Removes a building's timetable. */
+export const removeTimetable = async (buildingId) => {
+  assertBuildingId(buildingId);
+  const firestore = requireDb();
+  const batch = writeBatch(firestore);
+  batch.delete(doc(firestore, TIMETABLES_COLLECTION, buildingId));
+  logActivity(batch, firestore, { action: 'timetable.remove', target: buildingId, summary: 'Removed the timetable' });
   await batch.commit();
 };
 

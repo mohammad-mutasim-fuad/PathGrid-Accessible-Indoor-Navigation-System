@@ -1040,3 +1040,39 @@ describe('Problem reports from visitors', () => {
     await assertSucceeds(deleteDoc(doc(listedAdminDb(), 'reports/lib')));
   });
 });
+
+describe('Timetables (find my class)', () => {
+  const entry = {
+    code: 'CSE 101', title: 'Intro', room: '301', node_id: 'N301', day: 1, start: '09:00', end: '10:30',
+  };
+  const timetable = (extra = {}) => ({
+    building_id: 'ENG_MAIN', entries: [entry], updated_at: '2026-12-08T10:00:00.000Z', updated_by: 'facilities@university.edu', ...extra,
+  });
+  const editorDb = () => env.authenticatedContext('editor-1', { email: 'editor@university.edu', email_verified: true }).firestore();
+
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'admins/editor-1'), { email: 'editor@university.edu', role: 'editor' });
+    });
+  });
+
+  test('admins of the building save it; visitors read it; others cannot write', async () => {
+    await assertSucceeds(setDoc(doc(listedAdminDb(), 'timetables/ENG_MAIN'), timetable()));
+    await assertSucceeds(getDoc(doc(publicDb(), 'timetables/ENG_MAIN')));
+    await assertFails(setDoc(doc(publicDb(), 'timetables/ENG_MAIN'), timetable()));
+    await assertFails(setDoc(doc(editorDb(), 'timetables/ENG_MAIN'), timetable()));
+    await env.withSecurityRulesDisabled(async (context) => {
+      await updateDoc(doc(context.firestore(), 'buildings/ENG_MAIN'), { editors: ['editor-1'] });
+    });
+    await assertSucceeds(setDoc(doc(editorDb(), 'timetables/ENG_MAIN'), timetable()));
+    await assertSucceeds(deleteDoc(doc(editorDb(), 'timetables/ENG_MAIN')));
+  });
+
+  test('shape and size are checked', async () => {
+    const db = listedAdminDb();
+    await assertFails(setDoc(doc(db, 'timetables/ENG_MAIN'), timetable({ building_id: 'OTHER' })));
+    await assertFails(setDoc(doc(db, 'timetables/ENG_MAIN'), timetable({ entries: 'x' })));
+    await assertFails(setDoc(doc(db, 'timetables/ENG_MAIN'), timetable({ extra: 1 })));
+    await assertFails(setDoc(doc(db, 'timetables/NOPE'), timetable({ building_id: 'NOPE' })));
+  });
+});
