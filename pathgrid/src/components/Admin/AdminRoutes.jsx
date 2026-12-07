@@ -12,6 +12,7 @@ import Buildings from './Buildings';
 import Admins from './Admins';
 import Reports from './Reports';
 import SiteEditor from './SiteEditor';
+import SignSheet from './SignSheet';
 
 /**
  * All /admin/* routes. Loaded lazily from App.jsx so the admin portal (and
@@ -41,6 +42,17 @@ export default function AdminRoutes() {
           <Route path="admins" element={<Admins />} />
           <Route path="reports" element={<Reports />} />
         </Route>
+        {/* Printable signs: full page, without the admin sidebar. */}
+        <Route
+          path="signs"
+          element={(
+            <RequireAdmin>
+              <AdminDataProvider>
+                <SignSheet />
+              </AdminDataProvider>
+            </RequireAdmin>
+          )}
+        />
         <Route index element={<Navigate to="/admin/dashboard" replace />} />
         <Route path="*" element={<Navigate to="/admin/dashboard" replace />} />
       </Routes>

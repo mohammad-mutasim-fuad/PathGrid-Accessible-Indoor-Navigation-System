@@ -19,6 +19,7 @@ import {
   qrMatrixToSvgPath,
 } from '../../services/qrService';
 import { SELECTABLE_NODE_TYPES } from '../../services/routeUtils';
+import SignKitCard from './SignKitCard';
 
 const MODES = [
   { id: 'start', label: 'You are here', help: 'Opens the map with this spot as the start point.' },
@@ -356,6 +357,7 @@ export default function QrCodes() {
           {downloadState.status === 'error' && <div className="mt-4"><ErrorNotice message={downloadState.message} /></div>}
         </Card>
       )}
+      {building && floorList.length > 0 && <SignKitCard building={building} floors={floorList} />}
     </div>
   );
 }
