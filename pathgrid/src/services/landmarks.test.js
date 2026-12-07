@@ -40,6 +40,8 @@ test('"the" for plain names, none for numbered ones', () => {
   expect(withArticle('Lecture Hall 101')).toBe('Lecture Hall 101');
   expect(withArticle('The Atrium')).toBe('The Atrium');
   expect(withArticle('Stairs B')).toBe('Stairs B');
+  expect(withArticle('Staircase A (West)')).toBe('Staircase A (West)');
+  expect(withArticle('Main Entrance (West)')).toBe('the Main Entrance (West)');
 });
 
 test('side of a place, walking east on a canvas where y grows downward', () => {

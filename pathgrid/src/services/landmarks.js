@@ -27,7 +27,10 @@ const TURN_MANEUVERS = new Set(['left', 'right', 'u-turn']);
 const levelKey = (node) => `${node.building_id ?? ''}#${node.floor}`;
 
 /** "the Cafeteria" but "Lecture Hall 101" and "Stairs B" (numbered or lettered names read without "the"). */
-export const withArticle = (name) => (/\d/.test(name) || /\s[A-Z]$/.test(name) || /^the\s/i.test(name) ? name : `the ${name}`);
+export const withArticle = (name) => {
+  const core = name.replace(/\s*\([^)]*\)\s*$/, ''); // "Staircase A (West)" -> "Staircase A"
+  return /\d/.test(core) || /\s[A-Z]$/.test(core) || /^the\s/i.test(core) ? name : `the ${name}`;
+};
 
 const isLandmark = (node) => Boolean(node?.name)
   && LANDMARK_WEIGHT[node.type] !== undefined
