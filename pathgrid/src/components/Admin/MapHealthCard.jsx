@@ -6,7 +6,8 @@ import {
 import { Card } from './AdminUi';
 import { checkMapHealth } from '../../services/mapHealth';
 
-const STYLE = {
+/** Look of each severity, shared with the Campus health card. */
+export const HEALTH_STYLE = {
   error: {
     icon: CircleAlert, label: 'Problem', tone: 'text-red-800', bg: 'bg-red-50',
   },
@@ -55,7 +56,7 @@ export default function MapHealthCard({ building, floors }) {
         {shown.length > 0 && (
           <ul aria-label="Map health issues" className="space-y-2">
             {shown.map((issue) => {
-              const { icon: Icon, label, tone, bg } = STYLE[issue.severity];
+              const { icon: Icon, label, tone, bg } = HEALTH_STYLE[issue.severity];
               return (
                 <li key={issue.id} aria-label={issue.title} className={`flex items-start gap-3 rounded-lg px-3 py-2 ${bg}`}>
                   <Icon aria-hidden="true" className={`mt-0.5 h-4 w-4 shrink-0 ${tone}`} />

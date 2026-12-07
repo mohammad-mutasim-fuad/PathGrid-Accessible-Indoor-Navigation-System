@@ -38,6 +38,7 @@ import {
   listBuildings,
   normalizeBuilding,
   saveFloorTopology,
+  saveFloorAlignment,
   seedMockData,
   setEdgeOutOfService,
   setElevatorOutOfService,
@@ -64,6 +65,7 @@ import {
 import mockMapData from '../data/mockMapData.json';
 import mockTimetable from '../data/mockTimetable.json';
 import { localDay } from './closures';
+import { normalizeAlignment } from './floorAlignment';
 
 /** Sample usage numbers for demo sessions: a few days of searches, routes and scans. */
 const demoUsage = () => {
@@ -156,6 +158,7 @@ export const liveAdminRepository = Object.freeze({
   /** `options.linkedNodeUpdates` patches nodes on other floors atomically (cross-floor links). */
   saveFloorTopology: (buildingId, floorNumber, topology, options = {}) =>
     saveFloorTopology(buildingId, floorNumber, topology, options),
+  saveFloorAlignment: (buildingId, floorNumber, alignment) => saveFloorAlignment(buildingId, floorNumber, alignment),
   /** Writes the bundled sample building (ENG_MAIN, 3 floors) to Firestore. */
   seedSampleData: () => seedMockData(),
   /* Building management */
@@ -307,6 +310,16 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
       replaceFloors(buildingId, floors);
       touch(building);
     },
+    /** Mirrors dbService.saveFloorAlignment. */
+    saveFloorAlignment: async (buildingId, floorNumber, alignment) => {
+      const building = findBuilding(buildingId);
+      const value = normalizeAlignment(alignment);
+      const floor = buildingFloors(buildingId).find((f) => f.floor_number === floorNumber);
+      if (!floor) throw new Error(`Floor ${floorNumber} does not exist.`);
+      replaceFloors(buildingId, buildingFloors(buildingId).map((f) => (f.floor_number === floorNumber ? { ...f, alignment: value } : f)));
+      building.last_updated_timestamp = new Date().toISOString();
+      log('floor.align', `${buildingId} · Floor ${floorNumber}`, `Aligned the floor (shift ${value.dx}, ${value.dy})`);
+    },
     saveFloorTopology: async (buildingId, floorNumber, topology, { linkedNodeUpdates = [] } = {}) => {
       const building = findBuilding(buildingId);
       const floors = buildingFloors(buildingId);
@@ -441,6 +454,7 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
         floor_number: floor.floor_number,
         floor_plan_image_url: floor.floor_plan_image_url,
         graph_topology: clone(floor.graph_topology),
+        ...(floor.alignment ? { alignment: { ...floor.alignment } } : {}),
       }))]);
       const now = new Date().toISOString();
       Object.assign(building, {

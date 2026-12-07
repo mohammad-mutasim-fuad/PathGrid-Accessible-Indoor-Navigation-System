@@ -114,6 +114,44 @@ const drawDraft = (ctx, draft, mapSize) => {
   ctx.restore();
 };
 
+/** Colour of the faint other-floor underlay (floor alignment). */
+const GHOST_COLOR = '#7c3aed';
+
+/**
+ * Another floor drawn faintly underneath (floor alignment): its paths and
+ * points, moved by (dx, dy) into this floor's coordinates; stairs and lifts
+ * are marked so they can be lined up with this floor's.
+ */
+const drawGhost = (ctx, ghost) => {
+  if (!ghost) return;
+  const { nodes = [], edges = [], dx = 0, dy = 0 } = ghost;
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  ctx.save();
+  ctx.translate(dx, dy);
+  ctx.globalAlpha = 0.45;
+  ctx.strokeStyle = GHOST_COLOR;
+  ctx.lineWidth = 4;
+  ctx.setLineDash([8, 6]);
+  edges.forEach((edge) => {
+    const a = byId.get(edge.source);
+    const b = byId.get(edge.target);
+    if (!a || !b) return;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+  });
+  ctx.setLineDash([]);
+  nodes.forEach((node) => {
+    const vertical = node.type === 'stairs' || node.type === 'elevator';
+    ctx.beginPath();
+    ctx.arc(node.x, node.y, vertical ? 14 : 6, 0, Math.PI * 2);
+    ctx.lineWidth = vertical ? 4 : 2;
+    ctx.stroke();
+  });
+  ctx.restore();
+};
+
 const drawSelectionOverlay = (ctx, { nodes, selection, connectSourceId }) => {
   const nodeById = new Map(nodes.map((node) => [node.id, node]));
 
@@ -162,6 +200,7 @@ const drawSelectionOverlay = (ctx, { nodes, selection, connectSourceId }) => {
  * @param {number} [props.planOpacity] - 0..1, how strongly the plan shows under the graph
  * @param {{x, y}[]} [props.measurement] - 0-2 points of the measure tool
  * @param {{nodes, edges}|null} [props.draft] - scan preview drawn on top
+ * @param {{nodes, edges, dx, dy}|null} [props.ghost] - another floor drawn faintly underneath
  * @param {{kind:'node',id}|{kind:'edge',source,target}|null} props.selection
  * @param {string|null} props.connectSourceId
  * @param {string} props.cursor - CSS cursor for the active tool
@@ -169,7 +208,7 @@ const drawSelectionOverlay = (ctx, { nodes, selection, connectSourceId }) => {
  * @param {string} props.ariaLabel
  */
 export default function EditorCanvas({
-  nodes, edges, width, height, floorPlanImageUrl = '', planOpacity = 1, measurement = null, draft = null, selection, connectSourceId,
+  nodes, edges, width, height, floorPlanImageUrl = '', planOpacity = 1, measurement = null, draft = null, ghost = null, selection, connectSourceId,
   cursor = 'default', onCanvasClick, ariaLabel,
 }) {
   const canvasRef = useRef(null);
@@ -189,10 +228,11 @@ export default function EditorCanvas({
     drawFloor(ctx, {
       width, height, nodes, edges, routeSegments: [], startNodeId: null, targetNodeId: null, image, imageOpacity: planOpacity,
     });
+    drawGhost(ctx, ghost);
     drawSelectionOverlay(ctx, { nodes, selection, connectSourceId });
     drawDraft(ctx, draft, Math.max(width, height));
     drawMeasurement(ctx, measurement, Math.max(width, height));
-  }, [width, height, nodes, edges, image, planOpacity, measurement, draft, selection, connectSourceId]);
+  }, [width, height, nodes, edges, image, planOpacity, measurement, draft, ghost, selection, connectSourceId]);
 
   useEffect(() => {
     const fit = () => transformRef.current?.fitToView?.({ animationTime: 0 });

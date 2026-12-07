@@ -13,6 +13,9 @@
 import { buildBuildingGraph } from './graphBuilder';
 import { filterGraph } from './aStarEngine';
 import { unlinkedVerticalNodes } from './verticalLinks';
+import {
+  ALIGNMENT_TOLERANCE_METERS, alignmentOf, describeAlignment, suggestAlignment,
+} from './floorAlignment';
 import { isPlace, needsName } from './roomCategories';
 
 export const SEVERITIES = Object.freeze(['error', 'warning', 'info']);
@@ -52,6 +55,7 @@ const reachableFrom = (startIds, nodes, edges) => {
  * }}
  */
 export const checkMapHealth = ({ building, floors }) => {
+  const unitsPerMeter = building?.units_per_meter > 0 ? building.units_per_meter : 10;
   const issues = [];
   const add = (severity, kind, title, detail, floor = null, nodeId = null) => {
     issues.push({
@@ -126,6 +130,23 @@ export const checkMapHealth = ({ building, floors }) => {
         });
     });
   }
+
+  // Floors whose stairs and lifts land elsewhere on the floor below: the plans are not lined up.
+  // Bottom up, and only the first wrong floor of a chain (the floors above it follow from it).
+  const misaligned = new Set();
+  [...floorDocs].sort((a, b) => a.floor_number - b.floor_number).forEach((floor) => {
+    const suggestion = suggestAlignment({
+      floors: floorDocs, floorNumber: floor.floor_number, topology: floor.graph_topology, unitsPerMeter,
+    });
+    if (!suggestion || (suggestion.method === 'matched' && suggestion.matched < 2)) return;
+    const current = alignmentOf(floor);
+    const off = Math.hypot(suggestion.alignment.dx - current.dx, suggestion.alignment.dy - current.dy);
+    if (off / unitsPerMeter < ALIGNMENT_TOLERANCE_METERS) return;
+    misaligned.add(floor.floor_number);
+    if (misaligned.has(suggestion.reference)) return;
+    const shift = describeAlignment(suggestion.alignment, unitsPerMeter);
+    add('warning', 'misaligned-floor', `Floor ${floor.floor_number} looks shifted from Floor ${suggestion.reference}`, `Its stairs and lifts line up ${shift === 'no shift' ? 'with no shift' : `when shifted ${shift}`}. Use “Line up with Floor ${suggestion.reference}” in the Map Editor.`, floor.floor_number, suggestion.pairs[0]?.node.id);
+  });
 
   // Tidying up.
   floorDocs.forEach((floor) => {

@@ -144,12 +144,22 @@ service cloud.firestore {
       return data.building_id + '_FL' + (data.floor_number < 10 ? '0' : '') + string(data.floor_number);
     }
 
+    // Where a floor sits in the building grid (src/services/floorAlignment.js).
+    function isOptionalAlignment(data) {
+      return !('alignment' in data) || (
+        data.alignment is map && data.alignment.keys().hasOnly(['dx', 'dy']) && data.alignment.keys().hasAll(['dx', 'dy'])
+        && data.alignment.dx is number && data.alignment.dx >= -100000 && data.alignment.dx <= 100000
+        && data.alignment.dy is number && data.alignment.dy >= -100000 && data.alignment.dy <= 100000
+      );
+    }
+
     function isValidFloor(floorId) {
       let data = request.resource.data;
-      return data.keys().hasOnly(['building_id', 'floor_number', 'floor_plan_image_url', 'graph_topology'])
+      return data.keys().hasOnly(['building_id', 'floor_number', 'floor_plan_image_url', 'graph_topology', 'alignment'])
         && data.building_id is string
         && data.floor_number is int && data.floor_number >= 0 && data.floor_number <= 200
         && floorId == expectedFloorId(data)
+        && isOptionalAlignment(data)
         // existsAfter: a batch may create the building and its floors together.
         && existsAfter(/databases/$(database)/documents/buildings/$(data.building_id))
         && isOptionalString(data, 'floor_plan_image_url', 2048)
@@ -202,9 +212,10 @@ service cloud.firestore {
 
     function isValidVersionFloor(docId) {
       let data = request.resource.data;
-      return data.keys().hasOnly(['building_id', 'version', 'floor_number', 'floor_plan_image_url', 'graph_topology'])
+      return data.keys().hasOnly(['building_id', 'version', 'floor_number', 'floor_plan_image_url', 'graph_topology', 'alignment'])
         && data.building_id is string
         && data.version is int && data.version >= 1
+        && isOptionalAlignment(data)
         && data.floor_number is int && data.floor_number >= 0 && data.floor_number <= 200
         && docId == data.building_id + '__v' + string(data.version) + '__FL'
           + (data.floor_number < 10 ? '0' : '') + string(data.floor_number)

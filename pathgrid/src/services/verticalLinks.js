@@ -11,6 +11,7 @@
  * floor into one shaft is refused. Pure: no React, no Firebase.
  */
 import { isVerticalNode, transitionGroupKey } from './graphBuilder';
+import { alignedPoint, alignmentOf } from './floorAlignment';
 
 export const DEFAULT_SUGGESTION_METERS = 3;
 
@@ -94,6 +95,8 @@ export const suggestVerticalLinks = ({
   const scale = unitsPerMeter > 0 ? unitsPerMeter : 10;
   const maxDistance = maxMeters * scale;
   const otherFloors = (floors ?? []).filter((floor) => floor.floor_number !== floorNumber);
+  // Compare positions in the building grid: floors may be shifted (floorAlignment.js).
+  const ownAlignment = alignmentOf((floors ?? []).find((floor) => floor.floor_number === floorNumber));
   const members = shaftMembers(otherFloors, floorNumber, topology);
   const linkedFloorsOf = (node) => new Set(node.transition_id
     ? (members.get(transitionGroupKey(node)) ?? []).map((m) => m.floor)
@@ -102,11 +105,14 @@ export const suggestVerticalLinks = ({
   const pairs = [];
   (topology?.nodes ?? []).filter(isVerticalNode).forEach((node) => {
     const alreadyLinked = linkedFloorsOf(node);
+    const here = alignedPoint(node, ownAlignment);
     otherFloors.forEach((floor) => {
       if (alreadyLinked.has(floor.floor_number)) return;
+      const floorAlignment = alignmentOf(floor);
       (floor.graph_topology?.nodes ?? []).forEach((candidate) => {
         if (candidate.type !== node.type) return;
-        const distance = Math.hypot(candidate.x - node.x, candidate.y - node.y);
+        const there = alignedPoint(candidate, floorAlignment);
+        const distance = Math.hypot(there.x - here.x, there.y - here.y);
         if (distance <= maxDistance) {
           pairs.push({
             node, floor: floor.floor_number, candidate, distance,

@@ -1125,3 +1125,15 @@ describe('Usage counters (anonymous numbers)', () => {
     await assertFails(getDocs(usageQuery(publicDb())));
   });
 });
+
+describe('Floor alignment', () => {
+  test('admins of the building save an alignment; malformed ones are refused', async () => {
+    const db = listedAdminDb();
+    await assertSucceeds(updateDoc(doc(db, 'floors/ENG_MAIN_FL01'), { alignment: { dx: 120.5, dy: -40 } }));
+    await assertFails(updateDoc(doc(db, 'floors/ENG_MAIN_FL01'), { alignment: { dx: 'far', dy: 0 } }));
+    await assertFails(updateDoc(doc(db, 'floors/ENG_MAIN_FL01'), { alignment: { dx: 1 } }));
+    await assertFails(updateDoc(doc(db, 'floors/ENG_MAIN_FL01'), { alignment: { dx: 1, dy: 2, rotate: 90 } }));
+    await assertFails(updateDoc(doc(db, 'floors/ENG_MAIN_FL01'), { alignment: { dx: 200000, dy: 0 } }));
+    await assertFails(updateDoc(doc(publicDb(), 'floors/ENG_MAIN_FL01'), { alignment: { dx: 1, dy: 2 } }));
+  });
+});

@@ -82,9 +82,12 @@ const createMainCampus = async () => {
   await settle();
 };
 
-const addLibraryConnection = async () => {
+const addLibrary = async () => {
   userEvent.click(within(screen.getByRole('list', { name: 'Campus buildings' })).getByRole('checkbox', { name: /Library/ }));
   await settle();
+};
+
+const connectLibrary = async () => {
   const form = within(screen.getByRole('form', { name: 'Add connection' }));
   const [fromBuilding, toBuilding] = form.getAllByLabelText('Building');
   const [fromPlace, toPlace] = form.getAllByLabelText('Place');
@@ -97,6 +100,11 @@ const addLibraryConnection = async () => {
   userEvent.type(form.getByLabelText('Walking distance (m)'), '120');
   userEvent.type(form.getByLabelText('Description (optional)'), 'Covered walkway');
   userEvent.click(form.getByRole('button', { name: 'Add connection' }));
+};
+
+const addLibraryConnection = async () => {
+  await addLibrary();
+  await connectLibrary();
 };
 
 beforeEach(() => {
@@ -246,4 +254,19 @@ test('editors only see campuses that list them, cannot delete, and cannot add bu
   // The Library is a member but edited by others; ENG_MAIN is not listed at all.
   expect(members.getByRole('checkbox', { name: /Library/ })).toBeDisabled();
   expect(members.queryByRole('checkbox', { name: /Engineering/ })).not.toBeInTheDocument();
+});
+
+test('campus health: a building with no way in is flagged until it is connected', async () => {
+  await renderCampus();
+  await createMainCampus();
+  expect(screen.getByRole('heading', { name: 'Campus health' })).toBeInTheDocument();
+  expect(screen.getByText('No problems found: every building can be reached.')).toBeInTheDocument();
+
+  await addLibrary();
+  expect(await screen.findByText('1 problem stops visitors getting between buildings.')).toBeInTheDocument();
+  expect(within(screen.getByRole('list', { name: 'Campus health issues' })).getByRole('listitem', { name: 'Library cannot be reached from the rest of the campus' })).toBeInTheDocument();
+
+  await connectLibrary();
+  expect(await screen.findByText('No problems found: every building can be reached.')).toBeInTheDocument();
+  await settle();
 });
