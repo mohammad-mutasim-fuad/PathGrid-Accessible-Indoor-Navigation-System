@@ -5,6 +5,7 @@ import {
   ChevronLeft, ChevronRight, Crop, FileUp, LoaderCircle, X,
 } from 'lucide-react';
 import { BUTTON, ErrorNotice } from './AdminUi';
+import useDialogFocus from '../../hooks/useDialogFocus';
 
 const WHOLE_PAGE = Object.freeze({
   x: 0, y: 0, width: 1, height: 1,
@@ -103,29 +104,16 @@ export default function PlanImportDialog({
     return () => { cancelled = true; };
   }, [pdf, pageNumber]);
 
-  // Focus the dialog when it opens; Escape closes it; Tab stays inside.
-  useEffect(() => {
-    dialogRef.current?.focus();
-  }, []);
+  // Focus the dialog when it opens (and back to the opener on close); Escape closes it; Tab stays inside.
+  const trapTab = useDialogFocus(dialogRef);
   const handleKeyDown = useCallback((event) => {
     if (event.key === 'Escape' && state.status !== 'importing') {
       event.stopPropagation();
       onClose();
       return;
     }
-    if (event.key !== 'Tab' || !dialogRef.current) return;
-    const focusable = [...dialogRef.current.querySelectorAll('button:not([disabled]), select:not([disabled])')];
-    if (focusable.length === 0) return;
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  }, [onClose, state.status]);
+    trapTab(event);
+  }, [onClose, state.status, trapTab]);
 
   const pointAt = (event) => {
     const rect = previewRef.current.getBoundingClientRect();

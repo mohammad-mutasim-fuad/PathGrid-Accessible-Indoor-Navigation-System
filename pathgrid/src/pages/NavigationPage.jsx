@@ -7,6 +7,8 @@ import FloorPicker from '../components/FloorPicker';
 import BuildingPicker from '../components/BuildingPicker';
 import RoomSelector from '../components/RoomSelector';
 import NavigationMode from '../components/NavigationMode';
+import SkipLink from '../components/SkipLink';
+import { ROUTE_PANEL_ID } from '../components/RoomSelector';
 import QrScanner from '../components/QrScanner';
 import ReportProblemDialog from '../components/ReportProblemDialog';
 import { parseScannedCode, resolveScannedStart, SCAN_MESSAGES } from '../services/qrScan';
@@ -459,7 +461,12 @@ export default function NavigationPage() {
     }
     return null;
   }, [homeBuildingId, campusMode, site, nodeById, targetNodeId, isWheelchairMode, focusNodeFloor]);
-  const handleExitNavigation = useCallback(() => setNavIndex(null), []);
+  // Ending navigation puts focus back on "Start navigation" (the panel it came from).
+  const [focusStartNavigation, setFocusStartNavigation] = useState(false);
+  const handleExitNavigation = useCallback(() => {
+    setNavIndex(null);
+    setFocusStartNavigation(true);
+  }, []);
 
   const handleStepSelect = useCallback((step) => {
     focusNodeFloor(step.maneuver === 'change-floor' ? step.toNodeId : step.fromNodeId);
@@ -469,7 +476,9 @@ export default function NavigationPage() {
 
   return (
     <div className="flex h-dvh flex-col bg-slate-100">
+      <SkipLink targetId={ROUTE_PANEL_ID}>Skip to route planner</SkipLink>
       <AppHeader
+        isPageTitle
         onReport={buildingData ? () => setReportOpen(true) : undefined}
         subtitle={campusMode
           ? `${site.campus.campus_name} · ${activeBuilding?.building.building_name ?? ''}`
@@ -534,6 +543,8 @@ export default function NavigationPage() {
             ) : (
               <RoomSelector
                 onStartNavigation={handleStartNavigation}
+                focusStartNavigation={focusStartNavigation}
+                onStartNavigationFocused={() => setFocusStartNavigation(false)}
                 onScanSign={() => setScannerOpen(true)}
                 notices={notices}
                 destinationNotices={destinationNotices}

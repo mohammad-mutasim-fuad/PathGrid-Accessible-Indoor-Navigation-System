@@ -1027,7 +1027,7 @@ export default function Editor() {
           <label htmlFor="editor-floor" className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">
             Floor
           </label>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <select
               id="editor-floor"
               value={floorNumber}
@@ -1070,7 +1070,7 @@ export default function Editor() {
 
         <div role="group" aria-label="Editing tool">
           <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">Tool</span>
-          <div className="flex overflow-hidden rounded-lg border border-slate-300">
+          <div className="flex flex-wrap overflow-hidden rounded-lg border border-slate-300">
             {TOOLS.map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
@@ -1159,7 +1159,7 @@ export default function Editor() {
       )}
 
       {/* Fixed-height workspace: the canvas never resizes when the side panel grows. */}
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start">
         <div className="flex h-[60vh] min-h-[24rem] flex-col gap-2 xl:h-[calc(100dvh-18rem)]">
           <div className="relative min-h-0 flex-1">
             {dataOperationBusy && (

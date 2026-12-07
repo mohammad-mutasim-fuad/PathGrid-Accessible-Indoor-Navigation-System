@@ -44,12 +44,12 @@ export default function Login() {
     <div className="flex min-h-dvh flex-col bg-slate-100">
       <OfflineBanner variant="admin" />
       <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-10">
-        <div className="mb-6 flex items-center justify-center gap-2 text-slate-900">
+        <header className="mb-6 flex items-center justify-center gap-2 text-slate-900">
           <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-700 text-white">
             <MapIcon aria-hidden="true" className="h-6 w-6" />
           </span>
           <span className="text-2xl font-bold">PathGrid Admin</span>
-        </div>
+        </header>
 
         <main className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
           <h1 className="flex items-center gap-2 text-xl font-bold text-slate-900">
@@ -125,7 +125,7 @@ export default function Login() {
           </form>
         </main>
 
-        <p className="mt-6 text-center">
+        <footer className="mt-6 text-center">
           <Link
             to="/"
             className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold text-blue-800 hover:underline focus-visible:outline-3 focus-visible:outline-blue-700"
@@ -133,7 +133,7 @@ export default function Login() {
             <ArrowLeft aria-hidden="true" className="h-4 w-4" />
             Back to the public map
           </Link>
-        </p>
+        </footer>
       </div>
     </div>
   );

@@ -99,7 +99,9 @@ export default function MapCanvas({
     const scale = Math.min(6, fitFloor * 4, Math.max(fitFloor, Math.min(viewW / boxW, visibleH / boxH)));
     const centreX = (Math.max(...xs) + Math.min(...xs)) / 2;
     const centreY = (Math.max(...ys) + Math.min(...ys)) / 2;
-    api.setTransform(viewW / 2 - centreX * scale, visibleH / 2 - centreY * scale, scale, animationTime);
+    // Jump instead of gliding when the visitor asked the system for less motion.
+    const reduceMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    api.setTransform(viewW / 2 - centreX * scale, visibleH / 2 - centreY * scale, scale, reduceMotion ? 0 : animationTime);
     return true;
   }, [width, height]);
 

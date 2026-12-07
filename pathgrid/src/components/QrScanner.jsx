@@ -4,6 +4,7 @@ import {
 import {
   Camera, ImageUp, LoaderCircle, QrCode, X,
 } from 'lucide-react';
+import useDialogFocus from '../hooks/useDialogFocus';
 
 /** How often a camera frame is checked for a QR code. */
 const SCAN_INTERVAL_MS = 250;
@@ -121,10 +122,8 @@ export default function QrScanner({
     };
   }, [getDecoder, handleText]);
 
-  // Focus the dialog; Escape closes it.
-  useEffect(() => {
-    dialogRef.current?.focus();
-  }, []);
+  // Focus stays in the dialog and returns to the opener on close; Escape closes it.
+  const trapTab = useDialogFocus(dialogRef);
 
   const scanPhoto = async (file) => {
     if (!file) return;
@@ -155,6 +154,7 @@ export default function QrScanner({
             event.stopPropagation();
             onClose();
           }
+          trapTab(event);
         }}
         className="flex max-h-full w-full max-w-md flex-col overflow-hidden rounded-t-3xl bg-white shadow-xl focus:outline-none sm:rounded-3xl"
       >

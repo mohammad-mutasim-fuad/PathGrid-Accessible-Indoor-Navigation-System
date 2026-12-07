@@ -3,6 +3,7 @@ import {
   ChevronLeft, ChevronRight, Flag, QrCode, Volume2, VolumeX, X,
 } from 'lucide-react';
 import { maneuverIcon } from './maneuverIcons';
+import { ROUTE_PANEL_ID } from './RoomSelector';
 import { formatDistance } from '../services/routeUtils';
 import {
   formatDuration, remainingDistance, remainingSeconds, spokenInstruction,
@@ -94,8 +95,10 @@ export default function NavigationMode({
 
   return (
     <section
+      id={ROUTE_PANEL_ID}
+      tabIndex={-1}
       aria-label="Navigation"
-      className="absolute inset-x-0 bottom-0 z-20 flex flex-col gap-3 rounded-t-3xl border-t border-slate-300 bg-white px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 shadow-[0_-8px_30px_rgba(15,23,42,0.18)] md:relative md:inset-auto md:h-full md:w-96 md:shrink-0 md:rounded-none md:border-t-0 md:border-r md:shadow-lg"
+      className="focus:outline-none absolute inset-x-0 bottom-0 z-20 flex flex-col gap-3 rounded-t-3xl border-t border-slate-300 bg-white px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 shadow-[0_-8px_30px_rgba(15,23,42,0.18)] md:relative md:inset-auto md:h-full md:w-96 md:shrink-0 md:rounded-none md:border-t-0 md:border-r md:shadow-lg"
     >
       <div className="flex items-center justify-between gap-2">
         <p className="text-sm font-semibold text-slate-600">

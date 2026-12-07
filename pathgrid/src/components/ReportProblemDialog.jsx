@@ -1,10 +1,11 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import {
   CircleCheck, Flag, LoaderCircle, Send, X,
 } from 'lucide-react';
 import {
   buildReport, canSendReport, loadSentTimes, MAX_CONTACT_LENGTH, MAX_MESSAGE_LENGTH, recordSent, REPORT_CATEGORIES, validateReport,
 } from '../services/reports';
+import useDialogFocus from '../hooks/useDialogFocus';
 
 const defaultSubmit = async (report) => (await import('../services/dbService')).submitReport(report);
 
@@ -34,9 +35,7 @@ export default function ReportProblemDialog({
   const [contact, setContact] = useState('');
   const [state, setState] = useState({ status: 'idle', message: '' });
 
-  useEffect(() => {
-    dialogRef.current?.focus();
-  }, []);
+  const trapTab = useDialogFocus(dialogRef);
 
   const send = async (event) => {
     event.preventDefault();
@@ -76,6 +75,7 @@ export default function ReportProblemDialog({
             event.stopPropagation();
             onClose();
           }
+          trapTab(event);
         }}
         className="flex max-h-full w-full max-w-md flex-col overflow-y-auto rounded-t-3xl bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-xl focus:outline-none sm:rounded-3xl"
       >
