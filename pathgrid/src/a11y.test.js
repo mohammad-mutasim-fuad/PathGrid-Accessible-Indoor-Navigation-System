@@ -83,7 +83,7 @@ describe('visitor screens pass axe', () => {
 });
 
 describe('admin screens pass axe', () => {
-  test.each(['/admin/dashboard', '/admin/buildings', '/admin/editor', '/admin/qr-codes', '/admin/reports', '/admin/admins'])('%s', async (path) => {
+  test.each(['/admin/dashboard', '/admin/buildings', '/admin/editor', '/admin/qr-codes', '/admin/reports', '/admin/admins', '/admin/usage'])('%s', async (path) => {
     await openAdmin(path);
     await waitFor(() => expect(screen.queryByText(/^Loading/)).not.toBeInTheDocument());
     await expectNoViolations();

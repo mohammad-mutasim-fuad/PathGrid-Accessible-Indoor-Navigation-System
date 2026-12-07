@@ -259,6 +259,9 @@ export function AdminDataProvider({ children }) {
     [repository],
   );
 
+  /* Anonymous usage numbers of the selected building. */
+  const listUsage = useCallback((fromDay) => repository.listUsage(buildingId, fromDay), [repository, buildingId]);
+
   /* Timetable of the selected building ("find my class"). */
   const getTimetable = useCallback(() => repository.getTimetable(buildingId), [repository, buildingId]);
   const saveTimetable = useCallback(
@@ -309,6 +312,7 @@ export function AdminDataProvider({ children }) {
     saveClosures,
     listReports,
     updateReportStatus,
+    listUsage,
     getTimetable,
     saveTimetable,
     removeTimetable,
@@ -339,7 +343,7 @@ export function AdminDataProvider({ children }) {
     repository.mode, profile, allBuildings, buildings, buildingId, data, status, error, refresh, retry,
     setElevatorOutOfService, setEdgeOutOfService, saveFloorTopology, seedSampleData, addFloor, deleteFloor,
     createBuilding, updateBuildingDetails, deleteBuilding,
-    publishBuilding, listBuildingVersions, restoreBuildingVersion, saveClosures, listReports, updateReportStatus,
+    publishBuilding, listBuildingVersions, restoreBuildingVersion, saveClosures, listReports, updateReportStatus, listUsage,
     getTimetable, saveTimetable, removeTimetable,
     listAdmins, listInvites, addAdmin, updateAdminRole, removeAdmin, cancelInvite, listActivity,
     setBuildingEditors, setCampusEditors,

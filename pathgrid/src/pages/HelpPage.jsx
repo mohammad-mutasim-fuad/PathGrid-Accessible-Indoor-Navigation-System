@@ -1,5 +1,7 @@
 import { Link } from 'react-router-dom';
-import { Accessibility, ArrowLeft, Ban, Layers, QrCode, Route } from 'lucide-react';
+import {
+  Accessibility, ArrowLeft, Ban, Layers, QrCode, Route, ShieldCheck,
+} from 'lucide-react';
 import AppHeader from '../components/AppHeader';
 import LegendSwatch from '../components/LegendSwatch';
 import { LEGEND_ITEMS } from '../components/mapStyles';
@@ -94,6 +96,14 @@ export default function HelpPage() {
           <p>
             Once a building map has loaded, routing keeps working without a connection, because all route
             calculations happen on your device.
+          </p>
+        </Section>
+
+        <Section id="help-privacy" icon={ShieldCheck} title="Privacy">
+          <p>
+            You never need an account. To improve the map, PathGrid counts how often places are searched for,
+            routes are found and signs are scanned. Only counts are kept: nothing about who you are, where you
+            go afterwards, or search text that looks like an email address or phone number.
           </p>
         </Section>
       </main>

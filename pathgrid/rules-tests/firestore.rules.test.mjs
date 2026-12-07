@@ -26,6 +26,11 @@ import {
   where,
   runTransaction,
   writeBatch,
+  increment,
+  orderBy,
+  documentId,
+  startAt,
+  endAt,
 } from 'firebase/firestore';
 
 const PROJECT_ID = 'demo-pathgrid';
@@ -1074,5 +1079,49 @@ describe('Timetables (find my class)', () => {
     await assertFails(setDoc(doc(db, 'timetables/ENG_MAIN'), timetable({ entries: 'x' })));
     await assertFails(setDoc(doc(db, 'timetables/ENG_MAIN'), timetable({ extra: 1 })));
     await assertFails(setDoc(doc(db, 'timetables/NOPE'), timetable({ building_id: 'NOPE' })));
+  });
+});
+
+
+describe('Usage counters (anonymous numbers)', () => {
+  const id = 'ENG_MAIN__2026-12-08__search__cafeteria';
+  const counter = (extra = {}) => ({
+    building_id: 'ENG_MAIN', day: '2026-12-08', metric: 'search', key: 'cafeteria', count: increment(1), ...extra,
+  });
+
+  test('anyone can add 1, again and again; nothing else', async () => {
+    const db = publicDb();
+    await assertSucceeds(setDoc(doc(db, `usage_counts/${id}`), counter(), { merge: true }));
+    await assertSucceeds(setDoc(doc(db, `usage_counts/${id}`), counter(), { merge: true }));
+    await assertFails(setDoc(doc(db, `usage_counts/${id}`), counter({ count: increment(5) }), { merge: true }));
+    await assertFails(setDoc(doc(db, `usage_counts/${id}`), counter({ count: 100 }), { merge: true }));
+    await assertFails(setDoc(doc(db, `usage_counts/${id}`), counter({ key: 'other' }), { merge: true }));
+    await assertFails(updateDoc(doc(db, `usage_counts/${id}`), { count: increment(-1) }));
+    await assertFails(deleteDoc(doc(db, `usage_counts/${id}`)));
+  });
+
+  test('new counters must be valid and for an existing building', async () => {
+    const db = publicDb();
+    await assertFails(setDoc(doc(db, 'usage_counts/a'), counter({ count: 2 })));
+    await assertFails(setDoc(doc(db, 'usage_counts/b'), counter({ metric: 'visitor_email' }), { merge: true }));
+    await assertFails(setDoc(doc(db, 'usage_counts/c'), counter({ building_id: 'NOPE' }), { merge: true }));
+    await assertFails(setDoc(doc(db, 'usage_counts/d'), counter({ day: 'today' }), { merge: true }));
+    await assertFails(setDoc(doc(db, 'usage_counts/e'), counter({ device: 'x' }), { merge: true }));
+    await assertFails(setDoc(doc(db, 'usage_counts/f'), counter({ key: 'x'.repeat(61) }), { merge: true }));
+  });
+
+  test("only the building's admins read them, with the Usage page query", async () => {
+    await assertSucceeds(setDoc(doc(publicDb(), `usage_counts/${id}`), counter(), { merge: true }));
+    await assertFails(getDoc(doc(publicDb(), `usage_counts/${id}`)));
+    const usageQuery = (db) => query(
+      collection(db, 'usage_counts'),
+      where('building_id', '==', 'ENG_MAIN'),
+      orderBy(documentId()),
+      startAt('ENG_MAIN__2026-12-01'),
+      endAt('ENG_MAIN__'),
+    );
+    const snap = await assertSucceeds(getDocs(usageQuery(listedAdminDb())));
+    if (snap.size !== 1) throw new Error(`expected 1 counter, got ${snap.size}`);
+    await assertFails(getDocs(usageQuery(publicDb())));
   });
 });

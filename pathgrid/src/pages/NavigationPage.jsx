@@ -8,6 +8,7 @@ import BuildingPicker from '../components/BuildingPicker';
 import RoomSelector from '../components/RoomSelector';
 import NavigationMode from '../components/NavigationMode';
 import SkipLink from '../components/SkipLink';
+import { trackUsage } from '../services/usageClient';
 import { applyDisplayPreferences, loadPreferences, savePreferences } from '../services/preferences';
 import { ROUTE_PANEL_ID } from '../components/RoomSelector';
 import QrScanner from '../components/QrScanner';
@@ -326,6 +327,34 @@ export default function NavigationPage() {
     if (Number.isFinite(step.floor)) setActiveFloor(step.floor);
   }, [navIndex, navSteps, campusMode]);
 
+  /* Anonymous usage numbers (services/usage.js): counts only, nothing about the visitor. */
+
+  // A place as counted: its real building (not the campus site) and its id there.
+  const usagePlace = useCallback((nodeId) => {
+    const node = nodeById.get(nodeId);
+    const buildingId = node?.building_id && node.building_id !== SITE_ID ? node.building_id : homeBuildingId;
+    return { buildingId, key: node?.local_id ?? nodeId ?? '' };
+  }, [nodeById, homeBuildingId]);
+
+  useEffect(() => {
+    if (!routeRequest || !routeResult) return;
+    const from = usagePlace(routeRequest.start);
+    const to = usagePlace(routeRequest.target);
+    trackUsage(from.buildingId, routeResult.found ? 'route' : 'route_failed', `${from.key}>${to.key}`);
+  }, [routeResult, routeRequest, usagePlace]);
+
+  // Opened from a "You are here" sign.
+  useEffect(() => {
+    if (!qrStartId || !nodeById.has(qrStartId)) return;
+    const sign = usagePlace(qrStartId);
+    trackUsage(sign.buildingId, 'qr_scan', sign.key);
+  }, [qrStartId, nodeById, usagePlace]);
+
+  const handleSearchResult = useCallback((term, found) => {
+    const shown = campusMode ? activeBuilding?.building?.building_id : null;
+    trackUsage(shown && shown !== SITE_ID ? shown : homeBuildingId, found ? 'search' : 'search_empty', term);
+  }, [campusMode, activeBuilding, homeBuildingId]);
+
   // Toast when a facility change altered the active route.
   useEffect(() => {
     const signature = routeSignature(routeResult);
@@ -431,7 +460,11 @@ export default function NavigationPage() {
     },
   })), [graph, startNodeId, isWheelchairMode, avoidStairs, fewerTurns]);
 
-  const handleStartNavigation = useCallback(() => setNavIndex(0), []);
+  const handleStartNavigation = useCallback(() => {
+    setNavIndex(0);
+    const target = usagePlace(routeRequest?.target);
+    trackUsage(target.buildingId, 'navigation', target.key);
+  }, [usagePlace, routeRequest]);
 
   /**
    * A code scanned from a "you are here" sign: start from there and, with a
@@ -455,6 +488,8 @@ export default function NavigationPage() {
     }
     const here = nodeById.get(resolved.nodeId);
     const name = here?.name ?? 'the scanned place';
+    const scanned = usagePlace(resolved.nodeId);
+    trackUsage(scanned.buildingId, 'qr_scan', scanned.key);
     setScannerOpen(false);
     setStartNodeId(resolved.nodeId);
     focusNodeFloor(resolved.nodeId);
@@ -471,7 +506,7 @@ export default function NavigationPage() {
       setToast(`You are at ${name}. Now choose your destination.`);
     }
     return null;
-  }, [homeBuildingId, campusMode, site, nodeById, targetNodeId, isWheelchairMode, focusNodeFloor]);
+  }, [homeBuildingId, campusMode, site, nodeById, targetNodeId, isWheelchairMode, focusNodeFloor, usagePlace]);
   // Ending navigation puts focus back on "Start navigation" (the panel it came from).
   const [focusStartNavigation, setFocusStartNavigation] = useState(false);
   const handleExitNavigation = useCallback(() => {
@@ -561,6 +596,7 @@ export default function NavigationPage() {
                 destinationNotices={destinationNotices}
                 timetables={timetables}
                 toLocationId={toLocationId}
+                onSearchResult={handleSearchResult}
                 qrStartNodeId={qrStartId}
                 quickActions={quickActions}
                 shareUrl={shareUrl}
