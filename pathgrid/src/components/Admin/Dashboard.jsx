@@ -4,6 +4,7 @@ import {
   Ban, Building, CableCar, CircleCheck, Clock, Layers, MapPin, PenTool, Route, Search, Waypoints,
 } from 'lucide-react';
 import { useAdminData } from './AdminDataContext';
+import MapHealthCard from './MapHealthCard';
 import {
   formatTimestamp, listElevators, listFloorEdges, summarizeBuilding,
 } from '../../services/adminService';
@@ -245,6 +246,8 @@ export default function Dashboard() {
           detail={floors.map((f) => `F${f.floor_number}`).join(' / ')}
         />
       </div>
+
+      <MapHealthCard building={building} floors={floors} />
 
       <div className="grid gap-6 xl:grid-cols-2">
         <ElevatorControls floors={floors} onToggle={setElevatorOutOfService} />
