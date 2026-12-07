@@ -42,6 +42,16 @@ npm run test:rules       # Firestore rules on the emulator (Firebase CLI + Java 
 Without `REACT_APP_FIREBASE_*` variables (see `pathgrid/.env.example`) the app runs on bundled sample data and the admin
 portal offers a **demo mode** whose changes stay in the browser tab.
 
+## Publishing changes
+
+Visitors see the **published version** of a building, not the map admins are editing.
+
+1. **Edit and save as usual** in the Map Editor. Saved changes are a draft that visitors don't see yet; the editor shows "Saved but not published".
+2. **Publish:** on the Dashboard's **Publish** card, optionally say what changed, then press **Publish changes**. Visitors' maps update at once.
+3. **Version history:** every publish is kept. **Restore** makes an older version live again and loads it back into the Map Editor.
+
+A building that has never been published is shown to visitors as it is edited, which was the behaviour before publishing existed. Floor plan images are not versioned: a restored version uses the current image of each floor.
+
 ## Admins and roles
 
 Signing in is not enough to change anything: the Firestore rules check the account's role.

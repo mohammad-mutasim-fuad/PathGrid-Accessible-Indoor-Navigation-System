@@ -109,7 +109,8 @@ service cloud.firestore {
       return data.keys().hasOnly([
           'building_id', 'building_name', 'total_floors', 'default_floor', 'isMapUpdated',
           'last_updated_timestamp', 'canvas_width', 'canvas_height', 'units_per_meter',
-          'transition_weights', 'editors'
+          'transition_weights', 'editors',
+          'published_version', 'latest_version', 'published_at', 'published_by'
         ])
         && data.building_id == buildingId
         && isOptionalString(data, 'building_name', 200)
@@ -121,7 +122,15 @@ service cloud.firestore {
         && isOptionalPositiveNumber(data, 'canvas_height')
         && isOptionalPositiveNumber(data, 'units_per_meter')
         && (!('transition_weights' in data) || data.transition_weights is map)
-        && isOptionalEditors(data);
+        && isOptionalEditors(data)
+        && isOptionalInt(data, 'latest_version', 1, 100000)
+        && isOptionalString(data, 'published_at', 40)
+        && isOptionalString(data, 'published_by', 320)
+        // Visitors see the published version: it must exist.
+        && (!('published_version' in data) || (
+          data.published_version is int && data.published_version >= 1
+          && existsAfter(/databases/$(database)/documents/building_versions/$(buildingId + '__v' + string(data.published_version)))
+        ));
     }
 
     function isValidTopology(topology) {
@@ -173,6 +182,36 @@ service cloud.firestore {
         && data.height is int && data.height >= 1 && data.height <= 10000
         && data.updated_at is string && data.updated_at.size() <= 40
         && isOptionalTextLabels(data);
+    }
+
+    // Published versions (src/services/publishService.js). Immutable once
+    // written; ids tie each document to its building and version.
+    function isValidVersion(versionId) {
+      let data = request.resource.data;
+      return data.keys().hasOnly([
+          'building_id', 'version', 'published_at', 'published_by', 'note', 'building', 'floor_numbers'
+        ])
+        && data.building_id is string
+        && data.version is int && data.version >= 1
+        && versionId == data.building_id + '__v' + string(data.version)
+        && data.published_at is string && data.published_at.size() <= 40
+        && isOptionalString(data, 'published_by', 320)
+        && isOptionalString(data, 'note', 200)
+        && data.building is map
+        && data.floor_numbers is list && data.floor_numbers.size() <= 200;
+    }
+
+    function isValidVersionFloor(docId) {
+      let data = request.resource.data;
+      return data.keys().hasOnly(['building_id', 'version', 'floor_number', 'floor_plan_image_url', 'graph_topology'])
+        && data.building_id is string
+        && data.version is int && data.version >= 1
+        && data.floor_number is int && data.floor_number >= 0 && data.floor_number <= 200
+        && docId == data.building_id + '__v' + string(data.version) + '__FL'
+          + (data.floor_number < 10 ? '0' : '') + string(data.floor_number)
+        && existsAfter(/databases/$(database)/documents/building_versions/$(data.building_id + '__v' + string(data.version)))
+        && isOptionalString(data, 'floor_plan_image_url', 2048)
+        && isValidTopology(data.graph_topology);
     }
 
     // Campuses (see src/services/campusService.js): buildings + connections.
@@ -248,6 +287,20 @@ service cloud.firestore {
       // The app also deletes plans that may not exist (a floor's plan "if
       // any"), so the building comes from the id: ENG_MAIN_FL02 -> ENG_MAIN.
       allow delete: if isAdmin() && canEditBuildingBefore(planId.replace('_FL[0-9]+$', ''));
+    }
+
+    match /building_versions/{versionId} {
+      allow read: if true;
+      allow create: if isValidVersion(versionId) && canEditBuildingAfter(request.resource.data.building_id);
+      allow update: if false;
+      allow delete: if isSuperAdmin();
+    }
+
+    match /building_version_floors/{docId} {
+      allow read: if true;
+      allow create: if isValidVersionFloor(docId) && canEditBuildingAfter(request.resource.data.building_id);
+      allow update: if false;
+      allow delete: if isSuperAdmin();
     }
 
     match /campuses/{campusId} {

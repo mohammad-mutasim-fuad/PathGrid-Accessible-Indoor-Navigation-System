@@ -10,6 +10,9 @@
 import {
   addFloor,
   createBuilding,
+  listBuildingVersions,
+  publishBuilding,
+  restoreBuildingVersion,
   deleteBuilding,
   deleteCampus,
   deleteFloor,
@@ -44,6 +47,7 @@ import { SITE_FIELDS, validateCampus } from './campusService';
 import {
   newBuildingDocuments, removeBuildingFromCampus, validateBuildingDetails, validateNewBuilding,
 } from './buildingService';
+import { buildVersion, nextVersion } from './publishService';
 import {
   normalizeEmail, roleLabel, ROLES, validateNewAdmin,
 } from './adminRoles';
@@ -126,6 +130,10 @@ export const liveAdminRepository = Object.freeze({
   createBuilding: (input) => createBuilding(input),
   updateBuildingDetails: (buildingId, changes) => updateBuildingDetails(buildingId, changes),
   deleteBuilding: (buildingId) => deleteBuilding(buildingId),
+  /* Draft and publish */
+  publishBuilding: (buildingId, options) => publishBuilding(buildingId, options),
+  listBuildingVersions: (buildingId) => listBuildingVersions(buildingId),
+  restoreBuildingVersion: (buildingId, version, options) => restoreBuildingVersion(buildingId, version, options),
   /** Creates the next floor (empty graph) and updates total_floors. Resolves to its number. */
   addFloor: (buildingId) => addFloor(buildingId),
   /** Deletes a floor and updates total_floors / default_floor atomically. */
@@ -172,6 +180,8 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
   let invites = [];
   const activity = [];
   let adminCounter = 0;
+  // Published versions by "<building>#<version>": { version, floors }.
+  const versions = new Map();
   const log = (action, target, summary) => {
     activity.unshift({
       id: `A${activity.length + 1}`, uid: 'demo-admin', email: 'demo@pathgrid.local', action, target, summary, at: new Date(),
@@ -291,6 +301,7 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
       floors.forEach((floor) => plans.delete(floorDocId(buildingId, floor.floor_number)));
       store.floors = store.floors.filter((floor) => floor.building_id !== buildingId);
       store.buildings = store.buildings.filter((b) => b.building_id !== buildingId);
+      [...versions.keys()].filter((key) => key.startsWith(`${buildingId}#`)).forEach((key) => versions.delete(key));
       const campuses = [];
       store.campuses = store.campuses.map((campus) => {
         if (!(campus.building_ids ?? []).includes(buildingId)) return campus;
@@ -302,6 +313,54 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
       });
       log('building.delete', buildingId, `Deleted the building and its ${floors.length} floor${floors.length === 1 ? '' : 's'}`);
       return { deletedFloors: floors.length, campuses };
+    },
+    /** Mirrors dbService.publishBuilding in memory. */
+    publishBuilding: async (buildingId, { note = '', publishedBy = '' } = {}) => {
+      const building = findBuilding(buildingId);
+      const floors = buildingFloors(buildingId);
+      if (floors.length === 0) throw new Error('This building has no floors to publish yet.');
+      const version = nextVersion(building);
+      const now = new Date().toISOString();
+      const docs = buildVersion({
+        building, floors, version, publishedAt: now, publishedBy, note,
+      });
+      versions.set(`${buildingId}#${version}`, clone(docs));
+      Object.assign(building, {
+        published_version: version, latest_version: version, published_at: now, published_by: publishedBy, isMapUpdated: true, last_updated_timestamp: now,
+      });
+      log('building.publish', buildingId, `Published version ${version}${docs.version.note ? `: ${docs.version.note}` : ''}`);
+      return { version, floors: docs.floors.length };
+    },
+    listBuildingVersions: async (buildingId) => [...versions.entries()]
+      .filter(([key]) => key.startsWith(`${buildingId}#`))
+      .map(([, docs]) => {
+        const {
+          version, published_at: publishedAt, published_by: publishedBy, note, floor_numbers: floorNumbers,
+        } = docs.version;
+        return {
+          version, published_at: publishedAt, published_by: publishedBy, note, floor_numbers: floorNumbers,
+        };
+      })
+      .sort((a, b) => b.version - a.version),
+    /** Mirrors dbService.restoreBuildingVersion in memory. */
+    restoreBuildingVersion: async (buildingId, version, { restoredBy = '' } = {}) => {
+      const building = findBuilding(buildingId);
+      const docs = versions.get(`${buildingId}#${version}`);
+      if (!docs) throw new Error(`Version ${version} of "${buildingId}" was not found.`);
+      const restored = new Map(docs.floors.map((floor) => [floor.floor_number, floor]));
+      const kept = buildingFloors(buildingId).filter((floor) => !restored.has(floor.floor_number));
+      replaceFloors(buildingId, [...kept, ...docs.floors.map((floor) => ({
+        building_id: buildingId,
+        floor_number: floor.floor_number,
+        floor_plan_image_url: floor.floor_plan_image_url,
+        graph_topology: clone(floor.graph_topology),
+      }))]);
+      const now = new Date().toISOString();
+      Object.assign(building, {
+        published_version: version, published_at: now, published_by: restoredBy, isMapUpdated: true, last_updated_timestamp: now,
+      });
+      log('building.restore', buildingId, `Restored version ${version}`);
+      return { version, floors: docs.floors.length };
     },
     /** Mirrors dbService.addFloor in memory. */
     addFloor: async (buildingId) => {

@@ -231,6 +231,19 @@ export function AdminDataProvider({ children }) {
     return result;
   }, [repository, reloadQuietly, buildingId]);
 
+  /* Draft and publish: visitors see the published version of the building. */
+  const publishBuilding = useCallback(async (note) => {
+    const result = await repository.publishBuilding(buildingId, { note, publishedBy: profileRef.current?.email ?? '' });
+    await refresh();
+    return result;
+  }, [repository, buildingId, refresh]);
+  const listBuildingVersions = useCallback(() => repository.listBuildingVersions(buildingId), [repository, buildingId]);
+  const restoreBuildingVersion = useCallback(async (version) => {
+    const result = await repository.restoreBuildingVersion(buildingId, version, { restoredBy: profileRef.current?.email ?? '' });
+    await refresh();
+    return result;
+  }, [repository, buildingId, refresh]);
+
   /* Admins, roles and activity (super admins; the rules refuse anyone else). */
   const listAdmins = useCallback(() => repository.listAdmins(), [repository]);
   const listInvites = useCallback(() => repository.listInvites(), [repository]);
@@ -267,6 +280,9 @@ export function AdminDataProvider({ children }) {
     createBuilding,
     updateBuildingDetails,
     deleteBuilding,
+    publishBuilding,
+    listBuildingVersions,
+    restoreBuildingVersion,
     listAdmins,
     listInvites,
     addAdmin,
@@ -294,6 +310,7 @@ export function AdminDataProvider({ children }) {
     repository.mode, profile, allBuildings, buildings, buildingId, data, status, error, refresh, retry,
     setElevatorOutOfService, setEdgeOutOfService, saveFloorTopology, seedSampleData, addFloor, deleteFloor,
     createBuilding, updateBuildingDetails, deleteBuilding,
+    publishBuilding, listBuildingVersions, restoreBuildingVersion,
     listAdmins, listInvites, addAdmin, updateAdminRole, removeAdmin, cancelInvite, listActivity,
     setBuildingEditors, setCampusEditors,
     getFloorPlan, uploadFloorPlan, removeFloorPlan, setBuildingScale, saveTransitionWeights,

@@ -38,6 +38,10 @@ import {
   newBuildingDocuments, removeBuildingFromCampus, validateBuildingDetails, validateNewBuilding,
 } from './buildingService';
 import { logActivity } from './activityLog';
+import {
+  buildVersion, isPublished, nextVersion, versionDocId, versionFloorDocId, VERSION_FLOORS_COLLECTION, VERSIONS_COLLECTION,
+  visitorMapStamp,
+} from './publishService';
 import mockMapData from '../data/mockMapData.json';
 
 export { FLOOR_PLANS_COLLECTION };
@@ -370,11 +374,22 @@ export const loadBuildingGraph = async (buildingId) => {
   if (!isFirebaseConfigured) return fromMock();
 
   try {
-    const [building, floors] = await Promise.all([
-      getBuilding(buildingId),
-      getBuildingFloors(buildingId),
-    ]);
+    const building = await getBuilding(buildingId);
     if (!building) throw new Error(`Building "${buildingId}" was not found.`);
+    // Published buildings show their published version, not the live edits.
+    if (isPublished(building)) {
+      const published = await loadPublishedVersion(buildingId, building.published_version);
+      if (published) {
+        return {
+          building: { ...building, ...published.building },
+          floors: published.floors,
+          graph: buildBuildingGraph(published.floors, published.building.transition_weights),
+          source: 'firestore',
+          version: building.published_version,
+        };
+      }
+    }
+    const floors = await getBuildingFloors(buildingId);
     return {
       building,
       floors,
@@ -424,18 +439,139 @@ export const subscribeToMapUpdates = (buildingId, onMapUpdated, onError) => {
     buildingId,
     (building) => {
       if (!building) return;
-      const stamp = building.last_updated_timestamp ?? null;
+      // Published buildings only change for visitors when a version is published or restored.
+      const stamp = visitorMapStamp(building);
       if (baseline === undefined) {
         baseline = stamp;
         return;
       }
-      if (building.isMapUpdated && stamp !== baseline) {
+      if ((building.isMapUpdated || isPublished(building)) && stamp !== baseline) {
         baseline = stamp;
         onMapUpdated(building);
       }
     },
     onError,
   );
+};
+
+/* ------------------------------------------------------------------------- */
+/* Published versions (draft and publish)                                     */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * A published version as visitors see it: { building, floors }, or null
+ * when the version documents are missing.
+ */
+export async function loadPublishedVersion(buildingId, version) {
+  const metaSnap = await getDoc(doc(db, VERSIONS_COLLECTION, versionDocId(buildingId, version)));
+  if (!metaSnap.exists()) return null;
+  const meta = metaSnap.data();
+  const floorSnaps = await Promise.all((meta.floor_numbers ?? [])
+    .map((n) => getDoc(doc(db, VERSION_FLOORS_COLLECTION, versionFloorDocId(buildingId, version, n)))));
+  const floors = floorSnaps
+    .filter((snap) => snap.exists())
+    .map((snap) => normalizeFloor(snap.id, snap.data()))
+    .sort((a, b) => a.floor_number - b.floor_number);
+  return { building: { ...meta.building, building_id: buildingId }, floors };
+}
+
+/** Versions of a building, newest first: [{ version, published_at, published_by, note, floor_numbers }]. */
+export const listBuildingVersions = async (buildingId) => {
+  assertBuildingId(buildingId);
+  const firestore = requireDb();
+  const snap = await getDocs(query(collection(firestore, VERSIONS_COLLECTION), where('building_id', '==', buildingId)));
+  return snap.docs
+    .map((d) => d.data())
+    .map(({
+      version, published_at: publishedAt, published_by: publishedBy, note, floor_numbers: floorNumbers,
+    }) => ({
+      version, published_at: publishedAt, published_by: publishedBy, note: note ?? '', floor_numbers: floorNumbers ?? [],
+    }))
+    .sort((a, b) => b.version - a.version);
+};
+
+/**
+ * Publishes the building as it is now: writes a new version and makes it
+ * the one visitors see, in one transaction.
+ *
+ * @param {string} buildingId
+ * @param {{ note?: string, publishedBy?: string }} [options]
+ * @returns {Promise<{ version: number, floors: number }>}
+ */
+export const publishBuilding = async (buildingId, { note = '', publishedBy = '' } = {}) => {
+  assertBuildingId(buildingId);
+  const firestore = requireDb();
+  const existing = await getDocs(
+    query(collection(firestore, FLOORS_COLLECTION), where('building_id', '==', buildingId)),
+  );
+  const floorRefs = existing.docs.map((floorDoc) => floorDoc.ref);
+  return runTransaction(firestore, async (transaction) => {
+    const bRef = buildingRef(firestore, buildingId);
+    const [buildingSnap, ...floorSnaps] = await Promise.all([bRef, ...floorRefs].map((ref) => transaction.get(ref)));
+    if (!buildingSnap.exists()) throw new Error(`Building "${buildingId}" was not found.`);
+    const building = normalizeBuilding(buildingSnap.id, buildingSnap.data());
+    const floors = floorSnaps.filter((snap) => snap.exists()).map((snap) => normalizeFloor(snap.id, snap.data()));
+    if (floors.length === 0) throw new Error('This building has no floors to publish yet.');
+    const version = nextVersion(building);
+    const now = new Date().toISOString();
+    const docs = buildVersion({
+      building, floors, version, publishedAt: now, publishedBy, note,
+    });
+    transaction.set(doc(firestore, VERSIONS_COLLECTION, versionDocId(buildingId, version)), docs.version);
+    docs.floors.forEach((floor) => transaction.set(
+      doc(firestore, VERSION_FLOORS_COLLECTION, versionFloorDocId(buildingId, version, floor.floor_number)),
+      floor,
+    ));
+    transaction.update(bRef, {
+      published_version: version,
+      latest_version: version,
+      published_at: now,
+      published_by: publishedBy,
+      isMapUpdated: true,
+      last_updated_timestamp: now,
+    });
+    logActivity(transaction, firestore, {
+      action: 'building.publish',
+      target: buildingId,
+      summary: `Published version ${version}${docs.version.note ? `: ${docs.version.note}` : ''}`,
+    });
+    return { version, floors: docs.floors.length };
+  });
+};
+
+/**
+ * Restores an earlier version: visitors see it again, and its floors are
+ * copied back into the editor so work continues from there. Floors that did
+ * not exist in that version stay in the editor (unpublished).
+ *
+ * @returns {Promise<{ version: number, floors: number }>}
+ */
+export const restoreBuildingVersion = async (buildingId, version, { restoredBy = '' } = {}) => {
+  assertBuildingId(buildingId);
+  if (!Number.isInteger(version) || version < 1) throw new TypeError('version must be a positive integer.');
+  const firestore = requireDb();
+  const published = await loadPublishedVersion(buildingId, version);
+  if (!published) throw new Error(`Version ${version} of "${buildingId}" was not found.`);
+  const now = new Date().toISOString();
+  const batch = writeBatch(firestore);
+  published.floors.forEach((floor) => {
+    batch.set(floorRef(firestore, buildingId, floor.floor_number), {
+      building_id: buildingId,
+      floor_number: floor.floor_number,
+      floor_plan_image_url: floor.floor_plan_image_url ?? '',
+      graph_topology: floor.graph_topology,
+    });
+  });
+  batch.update(buildingRef(firestore, buildingId), {
+    published_version: version,
+    published_at: now,
+    published_by: restoredBy,
+    isMapUpdated: true,
+    last_updated_timestamp: now,
+  });
+  logActivity(batch, firestore, { action: 'building.restore', target: buildingId, summary: `Restored version ${version}` });
+  await batch.commit();
+  return { version, floors: published.floors.length };
 };
 
 /* ------------------------------------------------------------------------- */
@@ -522,6 +658,17 @@ export const deleteBuilding = async (buildingId) => {
   batch.delete(buildingRef(firestore, buildingId));
   logActivity(batch, firestore, { action: 'building.delete', target: buildingId, summary: `Deleted the building and its ${floorSnap.size} floor${floorSnap.size === 1 ? '' : 's'}` });
   await batch.commit();
+
+  // Published versions go too (there can be more than one batch holds).
+  const versionDocs = (await Promise.all([VERSIONS_COLLECTION, VERSION_FLOORS_COLLECTION]
+    .map((name) => getDocs(query(collection(firestore, name), where('building_id', '==', buildingId))))))
+    .flatMap((snapshot) => snapshot.docs);
+  for (let i = 0; i < versionDocs.length; i += 450) {
+    const chunk = writeBatch(firestore);
+    versionDocs.slice(i, i + 450).forEach((versionDoc) => chunk.delete(versionDoc.ref));
+    // eslint-disable-next-line no-await-in-loop
+    await chunk.commit();
+  }
   return { deletedFloors: floorSnap.size, campuses };
 };
 
