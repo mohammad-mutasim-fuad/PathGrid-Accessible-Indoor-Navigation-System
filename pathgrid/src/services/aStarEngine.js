@@ -300,13 +300,36 @@ const notFound = (reason) => ({
   reason,
 });
 
+/** Extra cost (in metres of walking) of each flight of stairs with "avoid stairs". */
+export const STAIRS_PENALTY = 60;
+/** Extra cost (in metres of walking) of each turn with "fewer turns". */
+export const TURN_PENALTY = 15;
+
+/**
+ * Routing options: a boolean (wheelchair mode, the original signature) or
+ * { wheelchair, avoidStairs, fewerTurns }.
+ */
+export const normalizeRouteOptions = (options) => (options !== null && typeof options === 'object'
+  ? { wheelchair: Boolean(options.wheelchair), avoidStairs: Boolean(options.avoidStairs), fewerTurns: Boolean(options.fewerTurns) }
+  : { wheelchair: Boolean(options), avoidStairs: false, fewerTurns: false });
+
 /**
  * Finds the cheapest route between two nodes using A*.
+ *
+ * - wheelchair: stairs, steps and inaccessible places are removed.
+ * - avoidStairs: stairs stay usable but cost STAIRS_PENALTY extra per
+ *   flight, so a lift or ramp is chosen when there is one.
+ * - fewerTurns: each turn costs TURN_PENALTY extra, so a slightly longer
+ *   route with fewer turns wins. The search then tracks which way the
+ *   visitor is facing (states are node + previous node).
+ *
+ * Penalties only steer the search; `totalDistance` and step distances are
+ * always real metres.
  *
  * @param {{nodes: object[], edges: object[]}} graphData - graph topology
  * @param {string} startNodeId
  * @param {string} targetNodeId
- * @param {boolean} [isWheelchairModeActive=false]
+ * @param {boolean|{ wheelchair?: boolean, avoidStairs?: boolean, fewerTurns?: boolean }} [routeOptions=false]
  * @returns {{
  *   found: boolean,
  *   path: object[],          // ordered node objects, start -> target
@@ -319,8 +342,9 @@ export const findShortestPath = (
   graphData,
   startNodeId,
   targetNodeId,
-  isWheelchairModeActive = false,
+  routeOptions = false,
 ) => {
+  const { wheelchair: isWheelchairModeActive, avoidStairs, fewerTurns } = normalizeRouteOptions(routeOptions);
   if (!graphData || !Array.isArray(graphData.nodes) || !Array.isArray(graphData.edges)) {
     throw new TypeError('graphData must be an object with "nodes" and "edges" arrays.');
   }
@@ -345,46 +369,68 @@ export const findShortestPath = (
   // Zero across buildings (unrelated coordinates) keeps A* admissible on campus graphs.
   const heuristic = (node) => (getBuilding(node) === getBuilding(target) ? scale * euclidean(node, target) : 0);
 
-  const gScore = new Map([[startNodeId, 0]]);
+  // Edge details (type, description) for the directions and penalties, either direction.
+  const edgeInfo = new Map();
+  edges.forEach((edge) => {
+    edgeInfo.set(`${edge.source}|${edge.target}`, edge);
+    if (!edge.directed) edgeInfo.set(`${edge.target}|${edge.source}`, edge);
+  });
+  const isStairs = (fromId, toId) => edgeInfo.get(`${fromId}|${toId}`)?.type === 'stairs'
+    || (nodeById.get(fromId).type === 'stairs' && nodeById.get(toId).type === 'stairs');
+  const isTurn = (prevId, viaId, toId) => {
+    const prev = nodeById.get(prevId);
+    const via = nodeById.get(viaId);
+    const to = nodeById.get(toId);
+    if (!sameLevel(prev, via) || !sameLevel(via, to)) return false;
+    return Math.abs(turnAngle(prev, via, to)) > STRAIGHT_THRESHOLD_DEG;
+  };
+  /** Search cost of a move: real distance plus any preference penalties. */
+  const moveCost = (prevId, fromId, toId, weight) => weight
+    + (avoidStairs && isStairs(fromId, toId) ? STAIRS_PENALTY : 0)
+    + (fewerTurns && prevId !== null && isTurn(prevId, fromId, toId) ? TURN_PENALTY : 0);
+
+  // A search state is a node, or with "fewer turns" a node plus where the visitor came from.
+  const keyOf = (id, prevId) => (fewerTurns ? `${prevId ?? ''}>${id}` : id);
+  const startKey = keyOf(startNodeId, null);
+  const states = new Map([[startKey, { id: startNodeId, prevId: null }]]);
+  const gScore = new Map([[startKey, 0]]);
   const cameFrom = new Map();
   const closed = new Set();
   const open = new MinHeap();
-  open.push(startNodeId, heuristic(nodeById.get(startNodeId)));
+  open.push(startKey, heuristic(nodeById.get(startNodeId)));
 
   while (open.size > 0) {
-    const { value: currentId } = open.pop();
-    if (closed.has(currentId)) continue;
+    const { value: currentKey } = open.pop();
+    if (closed.has(currentKey)) continue;
+    const { id: currentId, prevId } = states.get(currentKey);
 
     if (currentId === targetNodeId) {
       const path = [];
-      for (let id = targetNodeId; id !== undefined; id = cameFrom.get(id)) {
-        path.unshift(nodeById.get(id));
+      for (let key = currentKey; key !== undefined; key = cameFrom.get(key)) {
+        path.unshift(nodeById.get(states.get(key).id));
       }
-      // Edge details (type, description) for the directions, either direction.
-      const edgeInfo = new Map();
-      edges.forEach((edge) => {
-        edgeInfo.set(`${edge.source}|${edge.target}`, edge);
-        if (!edge.directed) edgeInfo.set(`${edge.target}|${edge.source}`, edge);
-      });
+      const totalDistance = path.slice(1).reduce((sum, node, k) => sum + adjacency.get(path[k].id).get(node.id), 0);
       return {
         found: true,
         path,
-        totalDistance: gScore.get(targetNodeId),
+        totalDistance,
         directions: addLandmarks(buildDirections(path, adjacency, edgeInfo), path, adjacency, nodeById),
       };
     }
 
-    closed.add(currentId);
-    const currentG = gScore.get(currentId);
+    closed.add(currentKey);
+    const currentG = gScore.get(currentKey);
 
     adjacency.get(currentId).forEach((weight, neighbourId) => {
-      if (closed.has(neighbourId)) return;
-      const tentative = currentG + weight;
-      const known = gScore.get(neighbourId);
+      const neighbourKey = keyOf(neighbourId, currentId);
+      if (closed.has(neighbourKey)) return;
+      const tentative = currentG + moveCost(prevId, currentId, neighbourId, weight);
+      const known = gScore.get(neighbourKey);
       if (known === undefined || tentative < known) {
-        gScore.set(neighbourId, tentative);
-        cameFrom.set(neighbourId, currentId);
-        open.push(neighbourId, tentative + heuristic(nodeById.get(neighbourId)));
+        gScore.set(neighbourKey, tentative);
+        states.set(neighbourKey, { id: neighbourId, prevId: currentId });
+        cameFrom.set(neighbourKey, currentKey);
+        open.push(neighbourKey, tentative + heuristic(nodeById.get(neighbourId)));
       }
     });
   }
@@ -399,11 +445,11 @@ export const findShortestPath = (
  *
  * @returns {null | (ReturnType<typeof findShortestPath> & { targetNodeId: string })}
  */
-export const findNearest = (graphData, startNodeId, candidateIds, isWheelchairModeActive = false) => {
+export const findNearest = (graphData, startNodeId, candidateIds, routeOptions = false) => {
   let best = null;
   (candidateIds ?? []).forEach((targetNodeId) => {
     if (targetNodeId === startNodeId) return;
-    const result = findShortestPath(graphData, startNodeId, targetNodeId, isWheelchairModeActive);
+    const result = findShortestPath(graphData, startNodeId, targetNodeId, routeOptions);
     if (result.found && (!best || result.totalDistance < best.totalDistance)) best = { ...result, targetNodeId };
   });
   return best;

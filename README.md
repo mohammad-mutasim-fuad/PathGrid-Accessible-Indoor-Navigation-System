@@ -85,6 +85,17 @@ Directions name places along the way, for example "Turn right at the Cafeteria t
 - **Left or right:** this is worked out from the walking direction.
 - **Making landmarks work:** connect each room to the corridor point outside its door in the Map Editor, and give it a clear name.
 
+## Route and display options
+
+Under **More options** in the route planner, visitors can choose:
+
+- **Avoid stairs when possible:** lifts and ramps are preferred, and stairs are used only when there's no other way. This is a softer choice than **Wheelchair accessible route**, which never uses stairs.
+- **Fewer turns:** a simpler route to follow, even if it's a little longer.
+- **Larger text:** the whole interface is 25% larger.
+- **High contrast:** darker text.
+
+The choices are remembered on the device. Distances and times always show the real route length.
+
 ## Find my class
 
 On the Dashboard's **Find my class (timetable)** card, upload the building's timetable as a CSV file. There's a template to download; the columns are course code, course title, room, day, start and end.

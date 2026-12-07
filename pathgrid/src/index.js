@@ -4,6 +4,10 @@ import './tailwind.output.css';
 import App from './App';
 import reportWebVitals from './reportWebVitals';
 import { registerServiceWorker } from './services/serviceWorkerRegistration';
+import { applyDisplayPreferences, loadPreferences } from './services/preferences';
+
+// Larger text / high contrast chosen on an earlier visit, before the first paint.
+applyDisplayPreferences(loadPreferences());
 
 const root = ReactDOM.createRoot(document.getElementById('root'));
 root.render(

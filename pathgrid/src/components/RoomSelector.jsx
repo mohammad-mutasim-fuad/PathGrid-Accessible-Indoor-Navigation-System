@@ -2,7 +2,11 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Accessibility,
+  ALargeSmall,
   ArrowUpDown,
+  Contrast,
+  Footprints,
+  SlidersHorizontal,
   ChevronDown,
   ChevronUp,
   CircleAlert,
@@ -14,6 +18,7 @@ import {
 } from 'lucide-react';
 import { formatDistance, groupLocationsByFloor, parseQrParams } from '../services/routeUtils';
 import PlaceSearch from './PlaceSearch';
+import { DEFAULT_PREFERENCES } from '../services/preferences';
 import { maneuverIcon } from './maneuverIcons';
 
 
@@ -48,7 +53,10 @@ function LocationSelect({
   );
 }
 
-function WheelchairToggle({ checked, onChange }) {
+/** A labelled on/off switch with a short explanation. */
+function OptionSwitch({
+  icon: Icon, label, description, checked, onChange,
+}) {
   const labelId = useId();
   const descriptionId = useId();
   return (
@@ -63,16 +71,16 @@ function WheelchairToggle({ checked, onChange }) {
         checked ? 'border-blue-800 bg-blue-50' : 'border-slate-300 bg-white'
       }`}
     >
-      <Accessibility
+      <Icon
         aria-hidden="true"
         className={`h-6 w-6 shrink-0 ${checked ? 'text-blue-800' : 'text-slate-700'}`}
       />
       <span className="flex-1">
         <span id={labelId} className="block text-base font-semibold text-slate-900">
-          Wheelchair accessible route
+          {label}
         </span>
         <span id={descriptionId} className="block text-sm text-slate-700">
-          Avoids stairs, steps and out-of-service elevators
+          {description}
         </span>
       </span>
       <span
@@ -86,9 +94,69 @@ function WheelchairToggle({ checked, onChange }) {
             checked ? 'translate-x-6' : 'translate-x-0.5'
           }`}
         />
-        <span className="sr-only">{checked ? 'On' : 'Off'}</span>
       </span>
     </button>
+  );
+}
+
+/**
+ * "More options": route preferences and display options, behind a
+ * disclosure button so the planner stays short.
+ */
+function MoreOptions({ preferences, onChange, isWheelchairMode }) {
+  const [open, setOpen] = useState(false);
+  const regionId = useId();
+  const active = [
+    !isWheelchairMode && preferences.avoidStairs, preferences.fewerTurns, preferences.largeText, preferences.highContrast,
+  ].filter(Boolean).length;
+  return (
+    <div className="mt-2">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={regionId}
+        onClick={() => setOpen((value) => !value)}
+        className="flex min-h-11 items-center gap-2 rounded-lg px-1 text-sm font-semibold text-blue-800 hover:underline focus-visible:outline-3 focus-visible:outline-blue-700"
+      >
+        <SlidersHorizontal aria-hidden="true" className="h-4 w-4" />
+        {`More options${active > 0 ? ` (${active} on)` : ''}`}
+        <ChevronDown aria-hidden="true" className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      <div id={regionId} hidden={!open} className="mt-1 space-y-2">
+        <p className="text-sm font-semibold text-slate-700">Route</p>
+        {!isWheelchairMode && (
+          <OptionSwitch
+            icon={Footprints}
+            label="Avoid stairs when possible"
+            description="Prefers lifts and ramps; uses stairs only when there is no other way"
+            checked={preferences.avoidStairs}
+            onChange={(value) => onChange({ avoidStairs: value })}
+          />
+        )}
+        <OptionSwitch
+          icon={Route}
+          label="Fewer turns"
+          description="A simpler route to follow, even if it is a little longer"
+          checked={preferences.fewerTurns}
+          onChange={(value) => onChange({ fewerTurns: value })}
+        />
+        <p className="pt-1 text-sm font-semibold text-slate-700">Display</p>
+        <OptionSwitch
+          icon={ALargeSmall}
+          label="Larger text"
+          description="Makes all text and buttons bigger"
+          checked={preferences.largeText}
+          onChange={(value) => onChange({ largeText: value })}
+        />
+        <OptionSwitch
+          icon={Contrast}
+          label="High contrast"
+          description="Darker text for easier reading"
+          checked={preferences.highContrast}
+          onChange={(value) => onChange({ highContrast: value })}
+        />
+      </div>
+    </div>
   );
 }
 
@@ -142,6 +210,8 @@ function DirectionsList({ steps, onStepSelect }) {
  * @param {(id: string|null) => void} props.onTargetChange
  * @param {() => void} props.onSwap
  * @param {boolean} props.isWheelchairMode
+ * @param {object} [props.preferences] - route and display options (services/preferences)
+ * @param {(patch: object) => void} [props.onPreferencesChange] - shows "More options" when given
  * @param {(value: boolean) => void} props.onWheelchairModeChange
  * @param {() => void} props.onFindRoute
  * @param {object|null} props.route - result of findShortestPath() when found
@@ -170,6 +240,8 @@ export default function RoomSelector({
   onSwap,
   isWheelchairMode,
   onWheelchairModeChange,
+  preferences = DEFAULT_PREFERENCES,
+  onPreferencesChange,
   onFindRoute,
   route = null,
   onStartNavigation,
@@ -373,7 +445,16 @@ export default function RoomSelector({
         </div>
 
         <div className="mt-3">
-          <WheelchairToggle checked={isWheelchairMode} onChange={onWheelchairModeChange} />
+          <OptionSwitch
+            icon={Accessibility}
+            label="Wheelchair accessible route"
+            description="Avoids stairs, steps and out-of-service elevators"
+            checked={isWheelchairMode}
+            onChange={onWheelchairModeChange}
+          />
+          {onPreferencesChange && (
+            <MoreOptions preferences={preferences} onChange={onPreferencesChange} isWheelchairMode={isWheelchairMode} />
+          )}
         </div>
 
         {sameLocation && (

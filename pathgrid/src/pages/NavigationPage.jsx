@@ -8,6 +8,7 @@ import BuildingPicker from '../components/BuildingPicker';
 import RoomSelector from '../components/RoomSelector';
 import NavigationMode from '../components/NavigationMode';
 import SkipLink from '../components/SkipLink';
+import { applyDisplayPreferences, loadPreferences, savePreferences } from '../services/preferences';
 import { ROUTE_PANEL_ID } from '../components/RoomSelector';
 import QrScanner from '../components/QrScanner';
 import ReportProblemDialog from '../components/ReportProblemDialog';
@@ -88,6 +89,14 @@ export default function NavigationPage() {
   const [startNodeId, setStartNodeId] = useState(null);
   const [targetNodeId, setTargetNodeId] = useState(null);
   const [isWheelchairMode, setIsWheelchairMode] = useState(false);
+  // Route options besides wheelchair mode, and display options (kept on the device).
+  const [preferences, setPreferences] = useState(loadPreferences);
+  const handlePreferencesChange = useCallback((patch) => setPreferences((current) => ({ ...current, ...patch })), []);
+  useEffect(() => {
+    savePreferences(preferences);
+    applyDisplayPreferences(preferences);
+  }, [preferences]);
+  const { avoidStairs, fewerTurns } = preferences;
   const [routeRequest, setRouteRequest] = useState(null);
   const [toast, setToast] = useState('');
   // Turn-by-turn navigation: index of the current step, or null when not navigating.
@@ -231,8 +240,10 @@ export default function NavigationPage() {
   // facility update or a wheelchair toggle re-routes automatically.
   const routeResult = useMemo(() => {
     if (!routeRequest || !graph) return null;
-    return findShortestPath(graph, routeRequest.start, routeRequest.target, routeRequest.wheelchair);
-  }, [routeRequest, graph]);
+    return findShortestPath(graph, routeRequest.start, routeRequest.target, {
+      wheelchair: routeRequest.wheelchair, avoidStairs, fewerTurns,
+    });
+  }, [routeRequest, graph, avoidStairs, fewerTurns]);
 
   // "Find my class": load the timetables once the buildings are known.
   const timetableKey = campusMode
@@ -410,7 +421,7 @@ export default function NavigationPage() {
       const candidates = (graph?.nodes ?? [])
         .filter((node) => kind.types.includes(node.type) && node.hidden !== true)
         .map((node) => node.id);
-      const nearest = findNearest(graph, startNodeId, candidates, isWheelchairMode);
+      const nearest = findNearest(graph, startNodeId, candidates, { wheelchair: isWheelchairMode, avoidStairs, fewerTurns });
       if (!nearest) {
         setToast(`No ${kind.noun} can be reached${isWheelchairMode ? ' step-free' : ''} from here.`);
         return;
@@ -418,7 +429,7 @@ export default function NavigationPage() {
       setTargetNodeId(nearest.targetNodeId);
       setRouteRequest({ start: startNodeId, target: nearest.targetNodeId, wheelchair: isWheelchairMode });
     },
-  })), [graph, startNodeId, isWheelchairMode]);
+  })), [graph, startNodeId, isWheelchairMode, avoidStairs, fewerTurns]);
 
   const handleStartNavigation = useCallback(() => setNavIndex(0), []);
 
@@ -560,6 +571,8 @@ export default function NavigationPage() {
                 onTargetChange={handleTargetChange}
                 onSwap={handleSwap}
                 isWheelchairMode={isWheelchairMode}
+                preferences={preferences}
+                onPreferencesChange={handlePreferencesChange}
                 onWheelchairModeChange={handleWheelchairModeChange}
                 onFindRoute={handleFindRoute}
                 route={route}
