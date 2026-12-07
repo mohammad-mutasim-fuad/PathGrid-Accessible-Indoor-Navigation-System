@@ -1,5 +1,7 @@
 import { Link } from 'react-router-dom';
-import { CircleQuestionMark, Lock, Map as MapIcon, WifiOff } from 'lucide-react';
+import {
+  CircleQuestionMark, Flag, Lock, Map as MapIcon, WifiOff,
+} from 'lucide-react';
 import OfflineBanner from './OfflineBanner';
 
 const linkClass = 'flex h-12 min-w-12 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-semibold text-white hover:bg-white/15 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-white';
@@ -9,17 +11,18 @@ const linkClass = 'flex h-12 min-w-12 items-center justify-center gap-1.5 rounde
  * @param {object} props
  * @param {string} [props.subtitle] - e.g. the building name
  * @param {boolean} [props.isDemoData] - show the "Demo data" badge (mock/offline source)
+ * @param {() => void} [props.onReport] - shows a "Report a problem" button
  */
-export default function AppHeader({ subtitle = '', isDemoData = false }) {
+export default function AppHeader({ subtitle = '', isDemoData = false, onReport }) {
   return (
     <>
-      <AppHeaderBar subtitle={subtitle} isDemoData={isDemoData} />
+      <AppHeaderBar subtitle={subtitle} isDemoData={isDemoData} onReport={onReport} />
       <OfflineBanner />
     </>
   );
 }
 
-function AppHeaderBar({ subtitle, isDemoData }) {
+function AppHeaderBar({ subtitle, isDemoData, onReport }) {
   return (
     <header className="z-30 flex shrink-0 items-center gap-2 bg-slate-900 px-3 py-1 text-white shadow-md pt-[max(0.25rem,env(safe-area-inset-top))]">
       <Link
@@ -48,6 +51,12 @@ function AppHeaderBar({ subtitle, isDemoData }) {
       )}
 
       <nav aria-label="Main" className="flex items-center gap-1">
+        {onReport && (
+          <button type="button" onClick={onReport} className={linkClass}>
+            <Flag aria-hidden="true" className="h-5 w-5" />
+            <span className="sr-only sm:not-sr-only">Report a problem</span>
+          </button>
+        )}
         <Link to="/help" className={linkClass}>
           <CircleQuestionMark aria-hidden="true" className="h-5 w-5" />
           <span className="hidden sm:inline">Help</span>

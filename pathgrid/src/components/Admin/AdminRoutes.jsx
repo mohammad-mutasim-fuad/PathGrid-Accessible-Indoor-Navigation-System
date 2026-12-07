@@ -10,6 +10,7 @@ import QrCodes from './QrCodes';
 import Campus from './Campus';
 import Buildings from './Buildings';
 import Admins from './Admins';
+import Reports from './Reports';
 import SiteEditor from './SiteEditor';
 
 /**
@@ -38,6 +39,7 @@ export default function AdminRoutes() {
           <Route path="qr-codes" element={<QrCodes />} />
           <Route path="settings" element={<Settings />} />
           <Route path="admins" element={<Admins />} />
+          <Route path="reports" element={<Reports />} />
         </Route>
         <Route index element={<Navigate to="/admin/dashboard" replace />} />
         <Route path="*" element={<Navigate to="/admin/dashboard" replace />} />

@@ -250,6 +250,15 @@ export function AdminDataProvider({ children }) {
     await refresh();
   }, [repository, buildingId, refresh]);
 
+  /* Problem reports: super admins see all; editors those of their buildings. */
+  const listReports = useCallback(() => repository.listReports(
+    isSuperAdmin(profileRef.current) ? null : allBuildings.filter((b) => canEditItem(profileRef.current, b)).map((b) => b.building_id),
+  ), [repository, allBuildings]);
+  const updateReportStatus = useCallback(
+    (report, status) => repository.updateReportStatus(report, status, profileRef.current?.email ?? ''),
+    [repository],
+  );
+
   /* Admins, roles and activity (super admins; the rules refuse anyone else). */
   const listAdmins = useCallback(() => repository.listAdmins(), [repository]);
   const listInvites = useCallback(() => repository.listInvites(), [repository]);
@@ -290,6 +299,8 @@ export function AdminDataProvider({ children }) {
     listBuildingVersions,
     restoreBuildingVersion,
     saveClosures,
+    listReports,
+    updateReportStatus,
     listAdmins,
     listInvites,
     addAdmin,
@@ -317,7 +328,7 @@ export function AdminDataProvider({ children }) {
     repository.mode, profile, allBuildings, buildings, buildingId, data, status, error, refresh, retry,
     setElevatorOutOfService, setEdgeOutOfService, saveFloorTopology, seedSampleData, addFloor, deleteFloor,
     createBuilding, updateBuildingDetails, deleteBuilding,
-    publishBuilding, listBuildingVersions, restoreBuildingVersion, saveClosures,
+    publishBuilding, listBuildingVersions, restoreBuildingVersion, saveClosures, listReports, updateReportStatus,
     listAdmins, listInvites, addAdmin, updateAdminRole, removeAdmin, cancelInvite, listActivity,
     setBuildingEditors, setCampusEditors,
     getFloorPlan, uploadFloorPlan, removeFloorPlan, setBuildingScale, saveTransitionWeights,

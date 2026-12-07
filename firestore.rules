@@ -387,6 +387,41 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // ------------------------------------------------------------ reports
+
+    // Visitors report problems without signing in: only this exact shape,
+    // with sizes bounded, stamped with the server time, for a real building.
+    function isValidNewReport() {
+      let data = request.resource.data;
+      return data.keys().hasOnly([
+          'building_id', 'category', 'message', 'floor', 'node_id', 'place_name', 'contact', 'page', 'status', 'created_at'
+        ])
+        && data.keys().hasAll(['building_id', 'category', 'message', 'status', 'created_at'])
+        && data.building_id is string && data.building_id.size() <= 60
+        && exists(buildingPath(data.building_id))
+        && data.category in ['directions', 'place', 'blocked', 'accessibility', 'other']
+        && data.message is string && data.message.size() >= 5 && data.message.size() <= 1000
+        && isOptionalInt(data, 'floor', 0, 200)
+        && isOptionalString(data, 'node_id', 100)
+        && isOptionalString(data, 'place_name', 200)
+        && isOptionalString(data, 'contact', 200)
+        && isOptionalString(data, 'page', 500)
+        && data.status == 'new'
+        && data.created_at == request.time;
+    }
+
+    match /reports/{reportId} {
+      allow create: if isValidNewReport();
+      // Admins who can edit the building read and handle its reports.
+      allow read: if isAdmin() && canEditBuildingBefore(resource.data.building_id);
+      allow update: if isAdmin() && canEditBuildingBefore(resource.data.building_id)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'handled_by', 'handled_at'])
+        && request.resource.data.status in ['new', 'in_progress', 'resolved']
+        && isOptionalString(request.resource.data, 'handled_by', 320)
+        && isOptionalString(request.resource.data, 'handled_at', 40);
+      allow delete: if isSuperAdmin();
+    }
+
     // Deny everything not explicitly allowed above.
     match /{document=**} {
       allow read, write: if false;

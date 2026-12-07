@@ -492,7 +492,7 @@ function EdgePanel({
  */
 export default function Editor() {
   const {
-    building, floors, saveFloorTopology, addFloor, deleteFloor, mode, getFloorPlan,
+    building, floors, saveFloorTopology, addFloor, deleteFloor, mode, getFloorPlan, selectBuilding,
   } = useAdminData();
 
   // Real floor documents only. A building without floors shows an unsaved
@@ -507,6 +507,12 @@ export default function Editor() {
   const [searchParams] = useSearchParams();
   const linkedFloor = Number(searchParams.get('floor'));
   const linkedNodeId = searchParams.get('node');
+  // A link may name another building (e.g. from a visitor report): switch to it first.
+  const linkedBuildingId = searchParams.get('building');
+  const onLinkedBuilding = !linkedBuildingId || building?.building_id === linkedBuildingId;
+  useEffect(() => {
+    if (!onLinkedBuilding && selectBuilding) selectBuilding(linkedBuildingId);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [floorNumber, setFloorNumber] = useState(() => {
     if (floorNumbers.includes(linkedFloor)) return linkedFloor;
     return floorNumbers.includes(building?.default_floor) ? building.default_floor : floorNumbers[0] ?? 1;
@@ -552,13 +558,14 @@ export default function Editor() {
   // Load the floor (on floor switch and after a save refreshes the data).
   useEffect(() => {
     dispatch({ type: 'reset', topology: savedTopology });
-    const linked = pendingLinkedNodeRef.current;
-    pendingLinkedNodeRef.current = null;
+    // Only once the linked building's floor is loaded.
+    const linked = onLinkedBuilding ? pendingLinkedNodeRef.current : null;
+    if (onLinkedBuilding) pendingLinkedNodeRef.current = null;
     setSelection(linked && savedTopology.nodes.some((node) => node.id === linked) ? { kind: 'node', id: linked } : null);
     setConnectSourceId(null);
     setValidationErrors([]);
     setPendingLinks([]);
-  }, [savedTopology]);
+  }, [savedTopology, onLinkedBuilding]);
 
   // Warn before closing the tab with unsaved work.
   useEffect(() => {

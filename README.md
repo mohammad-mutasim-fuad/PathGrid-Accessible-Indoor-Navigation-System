@@ -69,6 +69,14 @@ The Dashboard's **Closures & notices** card closes an elevator or a corridor for
 - **Routes avoid them:** routes go around closed elevators and paths, and a notice about a visitor's destination is pointed out to them.
 - **They end on their own:** after the chosen last day a closure is no longer applied, and nothing needs switching back on. **End now** stops one early.
 
+## Problem reports
+
+Visitors can press **Report a problem** in the top bar. They say what went wrong, optionally pick the place they chose and leave an email or phone number. No sign-in is needed.
+
+- **The Reports inbox:** reports appear in the admin **Reports** page, newest first, and can be marked in progress or resolved. **Show in editor** opens the reported place.
+- **Who sees what:** super admins see every report, and editors see only reports about their own buildings.
+- **Abuse limits:** the database rules accept only small, strictly shaped reports stamped with the server time, and each device can send a few reports per hour.
+
 ## Admins and roles
 
 Signing in is not enough to change anything: the Firestore rules check the account's role.
