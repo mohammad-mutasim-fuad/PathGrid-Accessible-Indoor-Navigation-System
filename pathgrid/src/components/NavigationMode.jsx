@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ChevronLeft, ChevronRight, Flag, Volume2, VolumeX, X,
+  ChevronLeft, ChevronRight, Flag, QrCode, Volume2, VolumeX, X,
 } from 'lucide-react';
 import { maneuverIcon } from './maneuverIcons';
 import { formatDistance } from '../services/routeUtils';
@@ -44,9 +44,10 @@ const useWakeLock = () => {
  * @param {() => void} props.onExit
  * @param {string} props.destinationName
  * @param {boolean} [props.wheelchair]
+ * @param {() => void} [props.onScanSign] - "Lost?": scan the nearest sign to re-locate
  */
 export default function NavigationMode({
-  steps, index, onIndexChange, onExit, destinationName, wheelchair = false,
+  steps, index, onIndexChange, onExit, destinationName, wheelchair = false, onScanSign,
 }) {
   const [readAloud, setReadAloud] = useState(() => isSpeechSupported() && loadReadAloud());
   const headingRef = useRef(null);
@@ -166,6 +167,17 @@ export default function NavigationMode({
           </button>
         )}
       </div>
+
+      {onScanSign && !arrived && (
+        <button
+          type="button"
+          onClick={onScanSign}
+          className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 text-sm font-semibold text-blue-900 hover:bg-blue-100 focus-visible:outline-3 focus-visible:outline-blue-700"
+        >
+          <QrCode aria-hidden="true" className="h-5 w-5" />
+          Lost? Scan the nearest sign
+        </button>
+      )}
 
       {isSpeechSupported() && (
         <button
