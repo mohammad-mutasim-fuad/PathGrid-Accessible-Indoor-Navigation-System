@@ -7,10 +7,12 @@
  * Here those are merged into one step ("Turn left toward the Library",
  * 45 m), and a staircase climbed over several floors becomes one "Take
  * Stairs A to floor 3". Each step knows where it happens (building, floor,
- * map position) so the map can follow along.
+ * map position) so the map can follow along. Landmarks (see landmarks.js)
+ * stay with the step: the first place passed along a merged walk is kept.
  *
  * Pure: no React.
  */
+import { passingText } from './landmarks';
 
 /** Average walking speeds in metres per second. */
 export const WALKING_SPEED = Object.freeze({ walk: 1.3, wheelchair: 1.0 });
@@ -45,6 +47,11 @@ export const buildNavigationSteps = (route) => {
     const sameLevel = previous && from && previous.buildingId === (from.building_id ?? null) && previous.floor === from.floor;
 
     if (previous && sameLevel && CONTINUING.has(direction.maneuver) && WALKING.has(previous.maneuver)) {
+      // Keep the first place passed along the merged walk ("…, passing the Cafeteria on your left").
+      if (!previous.landmark && direction.landmark?.relation === 'passing') {
+        previous.landmark = direction.landmark;
+        previous.instruction += passingText(direction.landmark);
+      }
       previous.distance += direction.distance;
       previous.toNodeId = direction.toNodeId;
       previous.nodeIds.push(direction.toNodeId);
@@ -62,6 +69,7 @@ export const buildNavigationSteps = (route) => {
     steps.push({
       maneuver: direction.maneuver,
       instruction: direction.instruction,
+      landmark: direction.landmark ?? null,
       distance: direction.distance,
       fromNodeId: direction.fromNodeId,
       toNodeId: direction.toNodeId,

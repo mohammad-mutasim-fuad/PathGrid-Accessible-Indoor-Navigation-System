@@ -11,6 +11,7 @@
  * Edges are bidirectional unless `directed: true`. A missing `weight` falls
  * back to the Euclidean distance between the two endpoints.
  */
+import { addLandmarks } from './landmarks';
 
 const STRAIGHT_THRESHOLD_DEG = 30;
 const U_TURN_THRESHOLD_DEG = 150;
@@ -369,7 +370,7 @@ export const findShortestPath = (
         found: true,
         path,
         totalDistance: gScore.get(targetNodeId),
-        directions: buildDirections(path, adjacency, edgeInfo),
+        directions: addLandmarks(buildDirections(path, adjacency, edgeInfo), path, adjacency, nodeById),
       };
     }
 
