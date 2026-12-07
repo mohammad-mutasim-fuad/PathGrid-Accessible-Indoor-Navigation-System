@@ -77,6 +77,14 @@ Visitors can press **Report a problem** in the top bar. They say what went wrong
 - **Who sees what:** super admins see every report, and editors see only reports about their own buildings.
 - **Abuse limits:** the database rules accept only small, strictly shaped reports stamped with the server time, and each device can send a few reports per hour.
 
+## Landmark directions
+
+Directions name places along the way, for example "Turn right at the Cafeteria toward Security Office" or "Continue straight to Hallway 1-C, passing the Accessible Restroom on your right".
+
+- **Which places:** a landmark is a named place connected directly to a point on the route, but not on the route itself. Distinctive names are preferred over numbered rooms, and the same landmark isn't used twice in a row.
+- **Left or right:** this is worked out from the walking direction.
+- **Making landmarks work:** connect each room to the corridor point outside its door in the Map Editor, and give it a clear name.
+
 ## Find my class
 
 On the Dashboard's **Find my class (timetable)** card, upload the building's timetable as a CSV file. There's a template to download; the columns are course code, course title, room, day, start and end.

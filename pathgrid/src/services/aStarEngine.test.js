@@ -232,7 +232,12 @@ describe('findShortestPath – turn-by-turn directions', () => {
         fromNodeId: 'W', toNodeId: 'X', distance: 10,
       },
       {
-        maneuver: 'right', instruction: 'Turn right toward South Room',
+        // East Room opens onto the junction where the visitor turns: a landmark.
+        maneuver: 'right',
+        instruction: 'Turn right at the East Room toward South Room',
+        landmark: {
+          nodeId: 'V', name: 'East Room', side: 'left', relation: 'at',
+        },
         fromNodeId: 'X', toNodeId: 'Y', distance: 10,
       },
       {
