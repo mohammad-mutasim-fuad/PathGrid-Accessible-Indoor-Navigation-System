@@ -5,6 +5,7 @@ import {
   CirclePlus, Info, Link2, LoaderCircle, MousePointer2, Move, Plus, Redo2, RotateCcw, Ruler, Save, Search, Spline, Trash,
   Undo2, Unlink,
 } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import { useAdminData } from './AdminDataContext';
 import EditorCanvas from './EditorCanvas';
 import FloorPlanPanel from './FloorPlanPanel';
@@ -500,9 +501,15 @@ export default function Editor() {
     return numbers.length > 0 ? numbers : [1];
   }, [floors]);
   const floorExists = useCallback((n) => floors.some((f) => f.floor_number === n), [floors]);
-  const [floorNumber, setFloorNumber] = useState(() => (
-    floorNumbers.includes(building?.default_floor) ? building.default_floor : floorNumbers[0] ?? 1
-  ));
+  // Links such as /admin/editor?floor=2&node=F2_R4 (from the map health
+  // check) open that floor with that point selected.
+  const [searchParams] = useSearchParams();
+  const linkedFloor = Number(searchParams.get('floor'));
+  const linkedNodeId = searchParams.get('node');
+  const [floorNumber, setFloorNumber] = useState(() => {
+    if (floorNumbers.includes(linkedFloor)) return linkedFloor;
+    return floorNumbers.includes(building?.default_floor) ? building.default_floor : floorNumbers[0] ?? 1;
+  });
   const floorDoc = floors.find((f) => f.floor_number === floorNumber) ?? null;
   const savedTopology = useMemo(() => floorDoc?.graph_topology ?? EMPTY_TOPOLOGY, [floorDoc]);
 
@@ -511,6 +518,8 @@ export default function Editor() {
   const [newNodeType, setNewNodeType] = useState('room');
   const [snap, setSnap] = useState(true);
   const [selection, setSelection] = useState(null);
+  // A point named in the link is selected once, when its floor first loads.
+  const pendingLinkedNodeRef = useRef(linkedNodeId);
   const [connectSourceId, setConnectSourceId] = useState(null);
   const [nodeQuery, setNodeQuery] = useState('');
   const [addFloorState, setAddFloorState] = useState({ status: 'idle', message: '' });
@@ -542,7 +551,9 @@ export default function Editor() {
   // Load the floor (on floor switch and after a save refreshes the data).
   useEffect(() => {
     dispatch({ type: 'reset', topology: savedTopology });
-    setSelection(null);
+    const linked = pendingLinkedNodeRef.current;
+    pendingLinkedNodeRef.current = null;
+    setSelection(linked && savedTopology.nodes.some((node) => node.id === linked) ? { kind: 'node', id: linked } : null);
     setConnectSourceId(null);
     setValidationErrors([]);
     setPendingLinks([]);
