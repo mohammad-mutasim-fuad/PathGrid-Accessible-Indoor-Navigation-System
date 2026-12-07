@@ -3,7 +3,7 @@ import {
   Link, NavLink, Outlet, useMatch, useNavigate,
 } from 'react-router-dom';
 import {
-  Building2, ExternalLink, FlaskConical, LayoutDashboard, LogOut, Map as MapIcon, PenTool, QrCode, Settings as SettingsIcon,
+  Building2, ExternalLink, FlaskConical, Inbox, LayoutDashboard, LogOut, Map as MapIcon, PenTool, QrCode, Settings as SettingsIcon,
   UsersRound, Waypoints,
 } from 'lucide-react';
 import { useAdminAuth } from './AdminAuthContext';
@@ -18,6 +18,7 @@ const NAV_ITEMS = [
   { to: '/admin/editor', label: 'Map Editor', icon: PenTool },
   { to: '/admin/campus', label: 'Campus', icon: Waypoints },
   { to: '/admin/qr-codes', label: 'QR Codes', icon: QrCode },
+  { to: '/admin/reports', label: 'Reports', icon: Inbox },
   { to: '/admin/settings', label: 'Settings', icon: SettingsIcon },
   { to: '/admin/admins', label: 'Admins', icon: UsersRound, superOnly: true },
 ];

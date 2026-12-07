@@ -986,3 +986,57 @@ describe('Temporary closures (dbService.saveClosures batch)', () => {
     await assertFails(updateDoc(doc(listedAdminDb(), 'buildings/ENG_MAIN'), { closures: Array(101).fill(closures[0]) }));
   });
 });
+
+describe('Problem reports from visitors', () => {
+  const report = (extra = {}) => ({
+    building_id: 'ENG_MAIN', category: 'directions', message: 'The route sent me through a locked door.', node_id: 'N1', place_name: 'Lobby', floor: 1, status: 'new', created_at: serverTimestamp(), ...extra,
+  });
+  const editorDb = () => env.authenticatedContext('editor-1', { email: 'editor@university.edu', email_verified: true }).firestore();
+
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, 'admins/editor-1'), { email: 'editor@university.edu', role: 'editor' });
+      await setDoc(doc(db, 'buildings/LIB'), { building_id: 'LIB', building_name: 'Library', editors: ['editor-1'] });
+      await setDoc(doc(db, 'reports/existing'), { ...report(), created_at: new Date(), building_id: 'ENG_MAIN' });
+      await setDoc(doc(db, 'reports/lib'), { ...report(), created_at: new Date(), building_id: 'LIB' });
+    });
+  });
+
+  test('anyone can send a well-formed report, and only that', async () => {
+    await assertSucceeds(setDoc(doc(publicDb(), 'reports/r1'), report()));
+    await assertSucceeds(setDoc(doc(publicDb(), 'reports/r2'), report({ contact: 'me@example.com', page: 'https://x/?building=ENG_MAIN' })));
+    const bad = [
+      report({ status: 'resolved' }),
+      report({ category: 'spam' }),
+      report({ message: 'hi' }),
+      report({ message: 'x'.repeat(1001) }),
+      report({ building_id: 'NOPE' }),
+      report({ created_at: new Date('2020-01-01') }),
+      report({ extra: true }),
+    ];
+    // eslint-disable-next-line no-restricted-syntax
+    for (const data of bad) {
+      // eslint-disable-next-line no-await-in-loop
+      await assertFails(setDoc(doc(publicDb(), `reports/bad-${Math.random()}`), data));
+    }
+  });
+
+  test('visitors cannot read reports; admins read those of buildings they edit', async () => {
+    await assertFails(getDoc(doc(publicDb(), 'reports/existing')));
+    await assertFails(getDoc(doc(userDb(), 'reports/existing')));
+    await assertSucceeds(getDocs(collection(listedAdminDb(), 'reports')));
+    await assertSucceeds(getDoc(doc(editorDb(), 'reports/lib')));
+    await assertFails(getDoc(doc(editorDb(), 'reports/existing')));
+    await assertSucceeds(getDocs(query(collection(editorDb(), 'reports'), where('building_id', '==', 'LIB'))));
+  });
+
+  test('admins only change the status fields', async () => {
+    await assertSucceeds(updateDoc(doc(editorDb(), 'reports/lib'), { status: 'resolved', handled_by: 'editor@university.edu', handled_at: '2026-12-08T10:00:00.000Z' }));
+    await assertFails(updateDoc(doc(editorDb(), 'reports/lib'), { message: 'changed' }));
+    await assertFails(updateDoc(doc(editorDb(), 'reports/lib'), { status: 'deleted' }));
+    await assertFails(updateDoc(doc(publicDb(), 'reports/lib'), { status: 'resolved' }));
+    await assertFails(deleteDoc(doc(editorDb(), 'reports/lib')));
+    await assertSucceeds(deleteDoc(doc(listedAdminDb(), 'reports/lib')));
+  });
+});

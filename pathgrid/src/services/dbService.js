@@ -19,6 +19,7 @@ import {
   onSnapshot,
   query,
   runTransaction,
+  serverTimestamp,
   where,
   writeBatch,
 } from 'firebase/firestore';
@@ -39,6 +40,7 @@ import {
 } from './buildingService';
 import { logActivity } from './activityLog';
 import { applyClosures, CLOSURE_KINDS, MAX_CLOSURES } from './closures';
+import { REPORT_STATUSES, REPORTS_COLLECTION } from './reports';
 import {
   buildVersion, isPublished, nextVersion, versionDocId, versionFloorDocId, VERSION_FLOORS_COLLECTION, VERSIONS_COLLECTION,
   visitorMapStamp,
@@ -470,6 +472,46 @@ export const saveClosures = async (buildingId, closures, summary = 'Updated clos
   const batch = writeBatch(firestore);
   batch.update(buildingRef(firestore, buildingId), { closures, closures_updated_at: new Date().toISOString() });
   logActivity(batch, firestore, { action: 'building.closures', target: buildingId, summary });
+  await batch.commit();
+};
+
+/* ------------------------------------------------------------------------- */
+/* Problem reports from visitors                                              */
+/* ------------------------------------------------------------------------- */
+
+/** Sends a visitor's report (see reports.buildReport); no sign-in needed. */
+export const submitReport = async (report) => {
+  const firestore = requireDb();
+  const batch = writeBatch(firestore);
+  batch.set(doc(collection(firestore, REPORTS_COLLECTION)), { ...report, created_at: serverTimestamp() });
+  await batch.commit();
+};
+
+/**
+ * Reports for admins, newest first. Super admins pass `buildingIds = null`
+ * (everything); editors pass the buildings they edit (the rules allow
+ * nothing else).
+ */
+export const listReports = async (buildingIds = null) => {
+  const firestore = requireDb();
+  const snaps = buildingIds === null
+    ? [await getDocs(collection(firestore, REPORTS_COLLECTION))]
+    : await Promise.all(buildingIds.map((id) => getDocs(query(collection(firestore, REPORTS_COLLECTION), where('building_id', '==', id)))));
+  return snaps
+    .flatMap((snap) => snap.docs)
+    .map((d) => ({ id: d.id, ...d.data(), created_at: d.data().created_at?.toDate?.() ?? null }))
+    .sort((a, b) => (b.created_at?.getTime?.() ?? 0) - (a.created_at?.getTime?.() ?? 0));
+};
+
+/** Marks a report new, in progress or resolved. */
+export const updateReportStatus = async (report, status, handledBy = '') => {
+  if (!REPORT_STATUSES.some((s) => s.id === status)) throw new TypeError(`Unknown status "${status}".`);
+  const firestore = requireDb();
+  const batch = writeBatch(firestore);
+  batch.update(doc(firestore, REPORTS_COLLECTION, report.id), { status, handled_by: handledBy, handled_at: new Date().toISOString() });
+  logActivity(batch, firestore, {
+    action: 'report.status', target: report.building_id, summary: `Report "${String(report.message).slice(0, 60)}" marked ${status.replace('_', ' ')}`,
+  });
   await batch.commit();
 };
 

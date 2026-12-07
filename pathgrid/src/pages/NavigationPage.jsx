@@ -8,6 +8,7 @@ import BuildingPicker from '../components/BuildingPicker';
 import RoomSelector from '../components/RoomSelector';
 import NavigationMode from '../components/NavigationMode';
 import QrScanner from '../components/QrScanner';
+import ReportProblemDialog from '../components/ReportProblemDialog';
 import { parseScannedCode, resolveScannedStart, SCAN_MESSAGES } from '../services/qrScan';
 import { buildNavigationSteps, stepSegments } from '../services/navigationSteps';
 import { buildVisitorNotices } from '../services/closures';
@@ -90,6 +91,7 @@ export default function NavigationPage() {
   // Turn-by-turn navigation: index of the current step, or null when not navigating.
   const [navIndex, setNavIndex] = useState(null);
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
 
   const facilityUpdateRef = useRef(false);
@@ -447,6 +449,7 @@ export default function NavigationPage() {
   return (
     <div className="flex h-dvh flex-col bg-slate-100">
       <AppHeader
+        onReport={buildingData ? () => setReportOpen(true) : undefined}
         subtitle={campusMode
           ? `${site.campus.campus_name} · ${activeBuilding?.building.building_name ?? ''}`
           : buildingData?.building.building_name ?? ''}
@@ -607,6 +610,19 @@ export default function NavigationPage() {
         )}
       </main>
       {scannerOpen && <QrScanner onResult={handleScannedCode} onClose={() => setScannerOpen(false)} />}
+      {reportOpen && (
+        <ReportProblemDialog
+          buildingId={campusMode && activeBuildingId !== SITE_ID ? activeBuildingId : homeBuildingId}
+          places={[targetNodeId, startNodeId]
+            .filter((id, i, all) => id && all.indexOf(id) === i)
+            .map((id) => nodeById.get(id))
+            .filter((node) => node && node.building_id !== SITE_ID)
+            .map((node) => ({
+              id: node.local_id ?? node.id, name: node.name ?? node.id, floor: node.floor, buildingId: node.building_id ?? homeBuildingId,
+            }))}
+          onClose={() => setReportOpen(false)}
+        />
+      )}
     </div>
   );
 }

@@ -14,6 +14,8 @@ import {
   publishBuilding,
   restoreBuildingVersion,
   saveClosures,
+  listReports,
+  updateReportStatus,
   deleteBuilding,
   deleteCampus,
   deleteFloor,
@@ -137,6 +139,9 @@ export const liveAdminRepository = Object.freeze({
   restoreBuildingVersion: (buildingId, version, options) => restoreBuildingVersion(buildingId, version, options),
   /* Temporary closures and notices (live at once, not published) */
   saveClosures: (buildingId, closures, summary) => saveClosures(buildingId, closures, summary),
+  /* Problem reports from visitors */
+  listReports: (buildingIds) => listReports(buildingIds),
+  updateReportStatus: (report, status, handledBy) => updateReportStatus(report, status, handledBy),
   /** Creates the next floor (empty graph) and updates total_floors. Resolves to its number. */
   addFloor: (buildingId) => addFloor(buildingId),
   /** Deletes a floor and updates total_floors / default_floor atomically. */
@@ -185,6 +190,15 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
   let adminCounter = 0;
   // Published versions by "<building>#<version>": { version, floors }.
   const versions = new Map();
+  // Visitor reports, like the live `reports` collection.
+  const reports = (seed.reports ?? [
+    {
+      id: 'R1', building_id: 'ENG_MAIN', category: 'directions', message: 'The route sent me through the cafeteria, which was locked after 6 pm.', place_name: 'Cafeteria', floor: 1, node_id: 'N104', status: 'new', created_at: new Date(Date.now() - 3600000),
+    },
+    {
+      id: 'R2', building_id: 'ENG_MAIN', category: 'accessibility', message: 'The ramp at the side entrance is too steep for my wheelchair.', place_name: 'Side Entrance (East, steps)', floor: 1, node_id: 'N199', contact: 'visitor@example.com', status: 'new', created_at: new Date(Date.now() - 86400000),
+    },
+  ]).map((report) => ({ ...report }));
   const log = (action, target, summary) => {
     activity.unshift({
       id: `A${activity.length + 1}`, uid: 'demo-admin', email: 'demo@pathgrid.local', action, target, summary, at: new Date(),
@@ -316,6 +330,17 @@ export const createDemoAdminRepository = (seed = mockMapData) => {
       });
       log('building.delete', buildingId, `Deleted the building and its ${floors.length} floor${floors.length === 1 ? '' : 's'}`);
       return { deletedFloors: floors.length, campuses };
+    },
+    /** Reports from visitors (seeded for demo sessions; visitors write to Firestore). */
+    listReports: async (buildingIds = null) => reports
+      .filter((report) => buildingIds === null || buildingIds.includes(report.building_id))
+      .map((report) => ({ ...report }))
+      .sort((a, b) => b.created_at - a.created_at),
+    updateReportStatus: async (report, status, handledBy = '') => {
+      const entry = reports.find((r) => r.id === report.id);
+      if (!entry) throw new Error('This report no longer exists.');
+      Object.assign(entry, { status, handled_by: handledBy, handled_at: new Date().toISOString() });
+      log('report.status', report.building_id, `Report "${String(report.message).slice(0, 60)}" marked ${status.replace('_', ' ')}`);
     },
     /** Mirrors dbService.saveClosures in memory. */
     saveClosures: async (buildingId, closures, summary = 'Updated closures') => {
