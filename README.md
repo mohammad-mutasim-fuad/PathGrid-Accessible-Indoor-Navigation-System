@@ -42,6 +42,15 @@ npm run test:rules       # Firestore rules on the emulator (Firebase CLI + Java 
 Without `REACT_APP_FIREBASE_*` variables (see `pathgrid/.env.example`) the app runs on bundled sample data and the admin
 portal offers a **demo mode** whose changes stay in the browser tab.
 
+## Automatic checks (CI)
+
+Every pull request and every push to `main` runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on GitHub:
+
+- **Tests, lint and build:** all Jest tests, ESLint with no warnings allowed, and the production build.
+- **Firestore rules tests:** the security rules tests, run in the Firebase emulator.
+
+A pull request shows a green check when both pass. Merge only when it is green.
+
 ## Publishing changes
 
 Visitors see the **published version** of a building, not the map admins are editing.
