@@ -96,6 +96,17 @@ Under **More options** in the route planner, visitors can choose:
 
 The choices are remembered on the device. Distances and times always show the real route length.
 
+## Sign kit
+
+On **QR Codes → Print a sign kit**, choose what to print:
+
+- **"You are here" signs:** one for each entrance, lift, staircase or other place type you tick, on one floor or all floors.
+- **"Directions to" posters:** one for each destination you tick.
+
+Then choose the size: a full A4 page, or half a page with two per sheet. **Open … to print** shows the signs. Use **Print or save as PDF**, and in the print window choose A4, "Margins: none" and "Background graphics".
+
+Each sign has a large QR code (high error correction, so it still scans when scuffed), the place name and floor, short instructions, and the web address for anyone who can't scan.
+
 ## Find my class
 
 On the Dashboard's **Find my class (timetable)** card, upload the building's timetable as a CSV file. There's a template to download; the columns are course code, course title, room, day, start and end.

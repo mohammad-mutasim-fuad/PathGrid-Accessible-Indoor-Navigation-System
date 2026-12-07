@@ -23,8 +23,12 @@ export default function Login() {
   const [submitting, setSubmitting] = useState(false);
 
   const demoAvailable = isDemoModeAvailable();
-  const from = location.state?.from?.pathname;
-  const destination = from && from.startsWith('/admin/') && from !== '/admin/login' ? from : DEFAULT_DESTINATION;
+  // Back to the page that asked for sign-in, with its query (e.g. an editor or sign-sheet link).
+  const fromLocation = location.state?.from;
+  const from = fromLocation?.pathname;
+  const destination = from && from.startsWith('/admin/') && from !== '/admin/login'
+    ? `${from}${fromLocation.search ?? ''}${fromLocation.hash ?? ''}`
+    : DEFAULT_DESTINATION;
 
   if (status === 'signedIn' || status === 'notAdmin') return <Navigate to={destination} replace />;
 

@@ -110,7 +110,8 @@ test('Download PNG renders the QR to a canvas and saves a named PNG file', async
   expect(URL.createObjectURL).toHaveBeenCalledWith(blob);
   expect(context.fillRect).toHaveBeenCalled();
   // The temporary download link is removed again; only "Open link" remains.
-  expect(screen.getAllByRole('link').map((link) => link.textContent)).toEqual(['Open link']);
+  // The generator's own link (the sign kit below adds its print link).
+  expect(screen.getAllByRole('link').map((link) => link.textContent)).toEqual(['Open link', 'Open 14 signs to print']);
   delete HTMLCanvasElement.prototype.toBlob;
 });
 
