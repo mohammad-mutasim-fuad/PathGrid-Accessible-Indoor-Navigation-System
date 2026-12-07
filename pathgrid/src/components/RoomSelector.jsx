@@ -153,6 +153,8 @@ function DirectionsList({ steps, onStepSelect }) {
  * @param {string|null} [props.shareUrl] - link to the chosen destination, for "Share directions"
  * @param {() => void} [props.onStartNavigation] - opens turn-by-turn navigation for the route
  * @param {() => void} [props.onScanSign] - opens the camera to scan a "you are here" sign
+ * @param {{ key: string, text: string }[]} [props.notices] - temporary closures and notices
+ * @param {{ key: string, text: string }[]} [props.destinationNotices] - notices about the chosen destination
  */
 export default function RoomSelector({
   locations,
@@ -167,6 +169,8 @@ export default function RoomSelector({
   route = null,
   onStartNavigation,
   onScanSign,
+  notices = [],
+  destinationNotices = [],
   routeFloorCount = 0,
   routeError = '',
   onStepSelect,
@@ -266,6 +270,17 @@ export default function RoomSelector({
         hidden={!isExpanded}
         className="overflow-y-auto overscroll-contain px-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
       >
+        {notices.length > 0 && (
+          <section aria-label="Notices" className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+            <p className="flex items-center gap-1.5 font-semibold">
+              <CircleAlert aria-hidden="true" className="h-4 w-4" />
+              {notices.length === 1 ? 'Notice' : `${notices.length} notices`}
+            </p>
+            <ul className="mt-1 list-disc space-y-0.5 pl-5">
+              {notices.map((notice) => <li key={notice.key}>{notice.text}</li>)}
+            </ul>
+          </section>
+        )}
         {qrNotice && (
           <p role="status" className="mb-3 flex items-start gap-2 rounded-xl bg-slate-100 px-3 py-2 text-sm text-slate-800">
             <QrCode aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
@@ -370,6 +385,11 @@ export default function RoomSelector({
           </div>
         )}
 
+        {destinationNotices.length > 0 && (
+          <div role="note" className="mt-3 rounded-xl bg-amber-100 px-3 py-2 text-sm font-medium text-amber-950">
+            {destinationNotices.map((notice) => <p key={notice.key}>{`About your destination: ${notice.text}`}</p>)}
+          </div>
+        )}
         {routeError && (
           <p role="alert" className="mt-3 flex items-start gap-2 rounded-xl border-2 border-red-700 bg-red-50 px-3 py-2 text-sm font-medium text-red-900">
             <CircleAlert aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />

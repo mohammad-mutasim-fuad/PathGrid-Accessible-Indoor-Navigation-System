@@ -6,6 +6,7 @@ import {
 import { useAdminData } from './AdminDataContext';
 import MapHealthCard from './MapHealthCard';
 import PublishCard from './PublishCard';
+import ClosuresCard from './ClosuresCard';
 import {
   formatTimestamp, listElevators, listFloorEdges, summarizeBuilding,
 } from '../../services/adminService';
@@ -227,6 +228,7 @@ export default function Dashboard() {
       )}
 
       {(floors ?? []).length > 0 && <PublishCard />}
+      {(floors ?? []).length > 0 && <ClosuresCard />}
 
       <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard icon={Building} label="Floors" value={stats.floorCount} detail={`Default floor ${building?.default_floor ?? '—'}`} />

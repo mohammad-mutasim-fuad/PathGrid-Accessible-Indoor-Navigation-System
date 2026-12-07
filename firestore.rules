@@ -106,7 +106,8 @@ service cloud.firestore {
           'building_id', 'building_name', 'total_floors', 'default_floor', 'isMapUpdated',
           'last_updated_timestamp', 'canvas_width', 'canvas_height', 'units_per_meter',
           'transition_weights', 'editors',
-          'published_version', 'latest_version', 'published_at', 'published_by'
+          'published_version', 'latest_version', 'published_at', 'published_by',
+          'closures', 'closures_updated_at'
         ])
         && data.building_id == buildingId
         && isOptionalString(data, 'building_name', 200)
@@ -122,6 +123,8 @@ service cloud.firestore {
         && isOptionalInt(data, 'latest_version', 1, 100000)
         && isOptionalString(data, 'published_at', 40)
         && isOptionalString(data, 'published_by', 320)
+        && (!('closures' in data) || (data.closures is list && data.closures.size() <= 100))
+        && isOptionalString(data, 'closures_updated_at', 40)
         // Visitors see the published version: it must exist.
         && (!('published_version' in data) || (
           data.published_version is int && data.published_version >= 1

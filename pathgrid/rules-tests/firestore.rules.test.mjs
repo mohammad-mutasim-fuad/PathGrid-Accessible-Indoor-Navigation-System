@@ -974,3 +974,15 @@ describe('Draft and publish (versions)', () => {
     await assertFails(updateDoc(doc(db, 'buildings/ENG_MAIN'), { published_version: 9 }));
   });
 });
+
+describe('Temporary closures (dbService.saveClosures batch)', () => {
+  const closures = [{ id: 'X1', kind: 'elevator', elevator: 'ELEV_1', reason: 'Maintenance', until: null }];
+
+  test('admins save closures on the building; visitors read them; bad shapes are refused', async () => {
+    await assertSucceeds(updateDoc(doc(listedAdminDb(), 'buildings/ENG_MAIN'), { closures, closures_updated_at: '2026-12-08T10:00:00.000Z' }));
+    await assertSucceeds(getDoc(doc(publicDb(), 'buildings/ENG_MAIN')));
+    await assertFails(updateDoc(doc(userDb(), 'buildings/ENG_MAIN'), { closures }));
+    await assertFails(updateDoc(doc(listedAdminDb(), 'buildings/ENG_MAIN'), { closures: 'closed' }));
+    await assertFails(updateDoc(doc(listedAdminDb(), 'buildings/ENG_MAIN'), { closures: Array(101).fill(closures[0]) }));
+  });
+});

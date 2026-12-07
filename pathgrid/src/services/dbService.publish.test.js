@@ -4,8 +4,9 @@
  * writes a version and moves the pointer, restoring copies a version back.
  */
 import {
-  listBuildingVersions, loadBuildingGraph, publishBuilding, restoreBuildingVersion, subscribeToMapUpdates,
+  listBuildingVersions, loadBuildingGraph, publishBuilding, restoreBuildingVersion, saveClosures, subscribeToMapUpdates,
 } from './dbService';
+import { localDay } from './closures';
 
 const mockStore = new Map();
 let mockSnapshotListener = null;
@@ -118,4 +119,46 @@ test('visitors of a published building are refreshed by publishes, not by draft 
   expect(onUpdate).not.toHaveBeenCalled();
   mockSnapshotListener({ id: 'LIB', exists: () => true, data: () => ({ published_version: 2, last_updated_timestamp: 'c' }) });
   expect(onUpdate).toHaveBeenCalledTimes(1);
+});
+
+describe('temporary closures', () => {
+  const withPath = () => mockStore.set('floors/LIB_FL01', {
+    building_id: 'LIB',
+    floor_number: 1,
+    graph_topology: { ...topology(['A', 'B']), edges: [{ source: 'A', target: 'B', weight: 1 }] },
+  });
+  const closure = (until) => ({
+    id: 'X1', kind: 'path', path: { floor: 1, source: 'B', target: 'A' }, reason: 'Cleaning', until,
+  });
+
+  test('apply to what visitors load, published or not, and stop after their last day', async () => {
+    withPath();
+    mockStore.set('buildings/LIB', { ...mockStore.get('buildings/LIB'), closures: [closure(null)] });
+    expect((await loadBuildingGraph('LIB')).graph.edges[0].out_of_service).toBe(true);
+
+    await publishBuilding('LIB');
+    expect((await loadBuildingGraph('LIB')).floors[0].graph_topology.edges[0].out_of_service).toBe(true);
+
+    mockStore.set('buildings/LIB', { ...mockStore.get('buildings/LIB'), closures: [closure('2000-01-01')] });
+    expect((await loadBuildingGraph('LIB')).graph.edges[0].out_of_service).toBeUndefined();
+  });
+
+  test('saving closures is live at once and is not an unpublished map change', async () => {
+    await publishBuilding('LIB');
+    const before = mockStore.get('buildings/LIB').last_updated_timestamp;
+    await saveClosures('LIB', [closure(localDay())], 'Closed A–B');
+    const building = mockStore.get('buildings/LIB');
+    expect(building.closures).toHaveLength(1);
+    expect(typeof building.closures_updated_at).toBe('string');
+    expect(building.last_updated_timestamp).toBe(before);
+    await expect(saveClosures('LIB', [{ kind: 'path' }])).rejects.toThrow(/id and a kind/);
+  });
+
+  test('visitors are refreshed when closures change', () => {
+    const onUpdate = jest.fn();
+    subscribeToMapUpdates('LIB', onUpdate);
+    mockSnapshotListener({ id: 'LIB', exists: () => true, data: () => ({ published_version: 1 }) });
+    mockSnapshotListener({ id: 'LIB', exists: () => true, data: () => ({ published_version: 1, closures_updated_at: 't1' }) });
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+  });
 });
