@@ -8,19 +8,11 @@ import { useAdminData } from './AdminDataContext';
 import { BUTTON, Card, ErrorNotice } from './AdminUi';
 import { describeFirestoreError } from '../../services/adminService';
 import { matchRooms, parseTimetableCsv, TEMPLATE_CSV } from '../../services/timetable';
+import { readTextFile } from '../../services/csv';
 
 const messageOf = (error) => (error?.code ? describeFirestoreError(error) : error?.message ?? 'Something went wrong.');
 const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 const MAX_CSV_BYTES = 2 * 1024 * 1024;
-
-const readText = (file) => (typeof file.text === 'function'
-  ? file.text()
-  : new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsText(file);
-  }));
 
 /**
  * Dashboard card for "find my class": upload a timetable CSV, check the
@@ -52,7 +44,7 @@ export default function TimetableCard() {
       return;
     }
     try {
-      const { rows, errors } = parseTimetableCsv(await readText(file));
+      const { rows, errors } = parseTimetableCsv(await readTextFile(file));
       const { entries, unmatched } = matchRooms(rows, floors);
       setPreview({
         name: file.name, entries, unmatched, errors,
