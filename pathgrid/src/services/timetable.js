@@ -16,6 +16,7 @@
  * Pure: no React, no Firebase.
  */
 import { normalize } from './placeSearch';
+import { parseCsv } from './csv';
 
 export const TIMETABLES_COLLECTION = 'timetables';
 export const MAX_ENTRIES = 5000;
@@ -59,39 +60,8 @@ export const parseTime = (text) => {
   return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
 };
 
-/** Splits CSV text into rows of cells (quotes, commas and line breaks in quotes). */
-export const parseCsv = (text) => {
-  const rows = [];
-  let row = [];
-  let cell = '';
-  let quoted = false;
-  const input = String(text ?? '').replace(/^﻿/, '');
-  for (let i = 0; i < input.length; i += 1) {
-    const ch = input[i];
-    if (quoted) {
-      if (ch === '"' && input[i + 1] === '"') {
-        cell += '"';
-        i += 1;
-      } else if (ch === '"') quoted = false;
-      else cell += ch;
-    } else if (ch === '"') quoted = true;
-    else if (ch === ',') {
-      row.push(cell);
-      cell = '';
-    } else if (ch === '\n' || ch === '\r') {
-      if (ch === '\r' && input[i + 1] === '\n') i += 1;
-      row.push(cell);
-      rows.push(row);
-      row = [];
-      cell = '';
-    } else cell += ch;
-  }
-  if (cell !== '' || row.length > 0) {
-    row.push(cell);
-    rows.push(row);
-  }
-  return rows.filter((r) => r.some((c) => c.trim() !== ''));
-};
+/** Re-exported for existing callers; the reader lives in csv.js. */
+export { parseCsv };
 
 const COLUMN_NAMES = {
   code: ['course code', 'course', 'code', 'class', 'subject', 'module'],

@@ -117,6 +117,22 @@ The admin **Usage** page shows how visitors use a building's map over the last 7
 
 **Privacy:** only counts are stored (`usage_counts` in Firestore). There's no account, device ID or time of day. Search text that looks like an email address or phone number is never recorded, and each phone counts a thing once per visit. The security rules let anyone add exactly 1 to a counter of an existing building, and only that building's admins can read them. The Help page tells visitors about this.
 
+## Room details from a spreadsheet
+
+On the Dashboard's **Room details from a spreadsheet** card:
+
+1. **Download current details.** This gives every place's floor, ID, name, room number, category, department, keywords and whether it's hidden.
+2. **Edit the file** in Excel or Google Sheets and save it as CSV.
+3. **Upload edited file.** Every change is listed per place, along with rows that couldn't be used, before anything is saved.
+4. **Save.** The changes become part of the draft; publish them on the Dashboard to show visitors.
+
+How the file is read:
+
+- **Matching:** rows find their place by ID, otherwise by room number, otherwise by name. A value shared by several places is never guessed.
+- **Blank cells:** a blank cell clears that detail; a column left out keeps it as it is. A blank name is never applied.
+- **Categories:** the label, part of it, or an everyday word all work, for example "Cafeteria" for *Restaurant / café*.
+- **Keywords:** separate them with ";".
+
 ## Find my class
 
 On the Dashboard's **Find my class (timetable)** card, upload the building's timetable as a CSV file. There's a template to download; the columns are course code, course title, room, day, start and end.

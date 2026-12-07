@@ -8,6 +8,7 @@ import MapHealthCard from './MapHealthCard';
 import PublishCard from './PublishCard';
 import ClosuresCard from './ClosuresCard';
 import TimetableCard from './TimetableCard';
+import RoomDetailsCard from './RoomDetailsCard';
 import {
   formatTimestamp, listElevators, listFloorEdges, summarizeBuilding,
 } from '../../services/adminService';
@@ -254,6 +255,7 @@ export default function Dashboard() {
       </div>
 
       <MapHealthCard building={building} floors={floors} />
+      {(floors ?? []).length > 0 && <RoomDetailsCard />}
       {(floors ?? []).length > 0 && <TimetableCard />}
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
