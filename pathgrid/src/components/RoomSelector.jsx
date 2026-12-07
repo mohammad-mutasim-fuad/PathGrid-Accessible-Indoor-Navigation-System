@@ -155,6 +155,8 @@ function DirectionsList({ steps, onStepSelect }) {
  * @param {() => void} [props.onScanSign] - opens the camera to scan a "you are here" sign
  * @param {{ key: string, text: string }[]} [props.notices] - temporary closures and notices
  * @param {{ key: string, text: string }[]} [props.destinationNotices] - notices about the chosen destination
+ * @param {{ buildingId: string, entries: object[] }[]} [props.timetables] - for course-code search
+ * @param {(buildingId: string, nodeId: string) => string} [props.toLocationId]
  */
 export default function RoomSelector({
   locations,
@@ -171,6 +173,8 @@ export default function RoomSelector({
   onScanSign,
   notices = [],
   destinationNotices = [],
+  timetables = [],
+  toLocationId,
   routeFloorCount = 0,
   routeError = '',
   onStepSelect,
@@ -289,7 +293,7 @@ export default function RoomSelector({
         )}
 
         <div className="mb-3">
-          <PlaceSearch locations={locations} onSelect={onTargetChange} />
+          <PlaceSearch locations={locations} onSelect={onTargetChange} timetables={timetables} toLocationId={toLocationId} />
           {quickActions.length > 0 && (
             <div role="group" aria-label="Quick destinations" className="mt-2 flex flex-wrap gap-2">
               {quickActions.map((action) => (
