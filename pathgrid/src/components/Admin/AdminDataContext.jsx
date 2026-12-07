@@ -128,6 +128,12 @@ export function AdminDataProvider({ children }) {
     await refresh();
   }, [repository, buildingId, refresh]);
 
+  /** Moves a floor into the building grid ({ dx, dy }; floorAlignment.js). */
+  const saveFloorAlignment = useCallback(async (floorNumber, alignment) => {
+    await repository.saveFloorAlignment(buildingId, floorNumber, alignment);
+    await refresh();
+  }, [repository, buildingId, refresh]);
+
   /**
    * Deletes a floor, reloads the building and resolves to
    * { deletedFloor, remainingFloors, nextActiveFloor, floors } where `floors`
@@ -302,6 +308,7 @@ export function AdminDataProvider({ children }) {
     setElevatorOutOfService,
     setEdgeOutOfService,
     saveFloorTopology,
+    saveFloorAlignment,
     seedSampleData,
     createBuilding,
     updateBuildingDetails,
@@ -341,7 +348,7 @@ export function AdminDataProvider({ children }) {
     saveSiteScale,
   }), [
     repository.mode, profile, allBuildings, buildings, buildingId, data, status, error, refresh, retry,
-    setElevatorOutOfService, setEdgeOutOfService, saveFloorTopology, seedSampleData, addFloor, deleteFloor,
+    setElevatorOutOfService, setEdgeOutOfService, saveFloorTopology, saveFloorAlignment, seedSampleData, addFloor, deleteFloor,
     createBuilding, updateBuildingDetails, deleteBuilding,
     publishBuilding, listBuildingVersions, restoreBuildingVersion, saveClosures, listReports, updateReportStatus, listUsage,
     getTimetable, saveTimetable, removeTimetable,

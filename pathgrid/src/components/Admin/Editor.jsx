@@ -14,6 +14,8 @@ import ScaleCalibrationPanel from './ScaleCalibrationPanel';
 import ScanPanel from './ScanPanel';
 import LabelQueuePanel from './LabelQueuePanel';
 import VerticalSuggestionsPanel from './VerticalSuggestionsPanel';
+import FloorAlignmentPanel from './FloorAlignmentPanel';
+import { alignmentOf, referenceFloorFor } from '../../services/floorAlignment';
 import {
   DEFAULT_SUGGESTION_METERS, suggestVerticalLinks, unlinkedVerticalNodes,
 } from '../../services/verticalLinks';
@@ -492,8 +494,10 @@ function EdgePanel({
  */
 export default function Editor() {
   const {
-    building, floors, saveFloorTopology, addFloor, deleteFloor, mode, getFloorPlan, selectBuilding,
+    building, floors, saveFloorTopology, saveFloorAlignment, addFloor, deleteFloor, mode, getFloorPlan, selectBuilding,
   } = useAdminData();
+  // Floor alignment: the reference floor drawn faintly underneath.
+  const [showGhost, setShowGhost] = useState(false);
 
   // Real floor documents only. A building without floors shows an unsaved
   // "Floor 1" draft (saving creates it); more floors come from "+ Add Floor".
@@ -639,6 +643,21 @@ export default function Editor() {
   }, [selectedNode, linkedFloors, floorNumber, pendingLinks, topology, transitionIds]);
 
   // Stairs/elevators that sit on top of a same-type node on another floor.
+  // The floor this one is lined up with, moved into this floor's coordinates.
+  const ghost = useMemo(() => {
+    if (!showGhost) return null;
+    const reference = referenceFloorFor(linkedFloors, floorNumber);
+    if (!reference) return null;
+    const own = alignmentOf(linkedFloors.find((floor) => floor.floor_number === floorNumber));
+    const theirs = alignmentOf(reference);
+    return {
+      nodes: reference.graph_topology?.nodes ?? [],
+      edges: reference.graph_topology?.edges ?? [],
+      dx: theirs.dx - own.dx,
+      dy: theirs.dy - own.dy,
+    };
+  }, [showGhost, linkedFloors, floorNumber]);
+
   const verticalSuggestions = useMemo(() => suggestVerticalLinks({
     floors: linkedFloors, floorNumber, topology, unitsPerMeter, maxMeters: suggestionMeters,
   }), [linkedFloors, floorNumber, topology, unitsPerMeter, suggestionMeters]);
@@ -1179,6 +1198,7 @@ export default function Editor() {
               planOpacity={planOpacity}
               measurement={tool === 'measure' ? measurePoints : null}
               draft={scanDraft}
+              ghost={ghost}
               selection={selection}
               connectSourceId={connectSourceId}
               cursor={TOOLS.find((t) => t.id === tool)?.cursor}
@@ -1253,6 +1273,17 @@ export default function Editor() {
               disabled={floorOperationBusy}
             />
           )}
+
+          <FloorAlignmentPanel
+            floorNumber={floorNumber}
+            floors={linkedFloors}
+            topology={topology}
+            unitsPerMeter={unitsPerMeter}
+            dirty={dirty}
+            showGhost={showGhost}
+            onShowGhostChange={setShowGhost}
+            onSave={(alignment) => saveFloorAlignment(floorNumber, alignment)}
+          />
 
           <VerticalSuggestionsPanel
             floorNumber={floorNumber}

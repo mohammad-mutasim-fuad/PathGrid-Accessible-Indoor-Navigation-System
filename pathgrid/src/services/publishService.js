@@ -62,6 +62,8 @@ export const buildVersion = ({
         nodes: floor.graph_topology?.nodes ?? [],
         edges: floor.graph_topology?.edges ?? [],
       },
+      // Where the floor sits in the building grid (floorAlignment.js), when set.
+      ...(floor.alignment ? { alignment: { dx: floor.alignment.dx, dy: floor.alignment.dy } } : {}),
     }));
   return {
     version: {

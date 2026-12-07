@@ -200,6 +200,11 @@ export const buildBuildingGraph = (floorDocs, transitionWeights = {}) => {
       }
       seenIds.add(rawNode.id);
       const node = { ...rawNode, floor: floorDoc.floor_number };
+      // The floor's place in the building grid (floorAlignment.js), for distance estimates across floors.
+      if (floorDoc.alignment && (floorDoc.alignment.dx || floorDoc.alignment.dy)) {
+        node.align_dx = floorDoc.alignment.dx;
+        node.align_dy = floorDoc.alignment.dy;
+      }
       nodes.push(node);
 
       if (isVerticalNode(node) && node.transition_id) {

@@ -76,6 +76,15 @@ class MinHeap {
 
 const euclidean = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
+/**
+ * Distance in the building's shared grid: floors may carry an alignment
+ * (graphBuilder copies it onto nodes as align_dx/align_dy; see floorAlignment.js).
+ */
+const alignedDistance = (a, b) => Math.hypot(
+  (a.x + (a.align_dx ?? 0)) - (b.x + (b.align_dx ?? 0)),
+  (a.y + (a.align_dy ?? 0)) - (b.y + (b.align_dy ?? 0)),
+);
+
 const getFloor = (node) => node.floor ?? node.floor_number ?? null;
 
 /** Building of a campus-graph node (undefined in single-building graphs). */
@@ -164,7 +173,7 @@ const computeHeuristicScale = (adjacency, nodeById) => {
       if (getBuilding(from) !== getBuilding(to)) return;
       // Vertical transitions (same x/y, different floors) carry no planar
       // distance and therefore don't constrain the scale.
-      const distance = euclidean(from, to);
+      const distance = alignedDistance(from, to);
       if (distance > 0) scale = Math.min(scale, weight / distance);
     });
   });
@@ -367,7 +376,7 @@ export const findShortestPath = (
   const target = nodeById.get(targetNodeId);
   const scale = computeHeuristicScale(adjacency, nodeById);
   // Zero across buildings (unrelated coordinates) keeps A* admissible on campus graphs.
-  const heuristic = (node) => (getBuilding(node) === getBuilding(target) ? scale * euclidean(node, target) : 0);
+  const heuristic = (node) => (getBuilding(node) === getBuilding(target) ? scale * alignedDistance(node, target) : 0);
 
   // Edge details (type, description) for the directions and penalties, either direction.
   const edgeInfo = new Map();

@@ -14,6 +14,7 @@ import { describeFirestoreError } from '../../services/adminService';
 import {
   connectablePlaces, emptyCampus, endpointLabel, indexBuildingNodes, makeCampusId, nextConnectionId, validateCampus,
 } from '../../services/campusService';
+import CampusHealthCard from './CampusHealthCard';
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const errorText = (error) => (error?.code ? describeFirestoreError(error) : error?.message ?? 'Something went wrong.');
@@ -299,6 +300,15 @@ export default function Campus() {
     n: draft.campus_name, b: draft.building_ids, c: draft.connections,
   }) !== JSON.stringify({ n: saved.campus_name, b: saved.building_ids, c: saved.connections }));
   const nodesByBuilding = useMemo(() => indexBuildingNodes(floorsByBuilding), [floorsByBuilding]);
+  // Campus health needs every member building's floors.
+  const healthBuildings = useMemo(() => {
+    const ids = draft?.building_ids ?? [];
+    if (ids.some((id) => !(id in floorsByBuilding))) return null;
+    return ids.map((id) => ({
+      building: buildings.find((b) => b.building_id === id) ?? { building_id: id },
+      floors: floorsByBuilding[id],
+    }));
+  }, [draft?.building_ids, floorsByBuilding, buildings]);
   const validation = draft
     ? validateCampus(draft, { otherCampuses: campuses ?? [], nodesByBuilding, buildingNames })
     : { errors: [], warnings: [] };
@@ -455,6 +465,8 @@ export default function Campus() {
                 <ul className="list-disc space-y-1 pl-5">{validation.warnings.map((w) => <li key={w}>{w}</li>)}</ul>
               </div>
             )}
+
+            {healthBuildings && <CampusHealthCard campus={draft} buildings={healthBuildings} />}
 
             <Card title="Campus details" icon={Waypoints}>
               <div className="grid gap-4 sm:grid-cols-2">

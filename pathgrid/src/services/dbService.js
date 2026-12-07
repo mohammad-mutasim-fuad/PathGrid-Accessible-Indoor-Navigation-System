@@ -49,6 +49,7 @@ import { applyClosures, CLOSURE_KINDS, MAX_CLOSURES } from './closures';
 import { REPORT_STATUSES, REPORTS_COLLECTION } from './reports';
 import { MAX_ENTRIES, TIMETABLES_COLLECTION } from './timetable';
 import { USAGE_COLLECTION } from './usage';
+import { normalizeAlignment } from './floorAlignment';
 import mockTimetable from '../data/mockTimetable.json';
 import {
   buildVersion, isPublished, nextVersion, versionDocId, versionFloorDocId, VERSION_FLOORS_COLLECTION, VERSIONS_COLLECTION,
@@ -703,6 +704,7 @@ export const restoreBuildingVersion = async (buildingId, version, { restoredBy =
       floor_number: floor.floor_number,
       floor_plan_image_url: floor.floor_plan_image_url ?? '',
       graph_topology: floor.graph_topology,
+      ...(floor.alignment ? { alignment: floor.alignment } : {}),
     });
   });
   batch.update(buildingRef(firestore, buildingId), {
@@ -839,6 +841,23 @@ export const saveBuildingMetadata = async (buildingId, metadata) => {
  * the transition_id that links it to this floor. Either everything is written
  * or nothing is, so a cross-floor link is never left one-sided.
  */
+/**
+ * Where a floor sits in the building grid: { dx, dy } in map units
+ * (floorAlignment.js); { dx: 0, dy: 0 } resets it.
+ */
+export const saveFloorAlignment = async (buildingId, floorNumber, alignment) => {
+  assertBuildingId(buildingId);
+  const value = normalizeAlignment(alignment);
+  const firestore = requireDb();
+  const batch = writeBatch(firestore);
+  batch.update(floorRef(firestore, buildingId, floorNumber), { alignment: value });
+  batch.update(buildingRef(firestore, buildingId), mapUpdatedFields());
+  logActivity(batch, firestore, {
+    action: 'floor.align', target: `${buildingId} · Floor ${floorNumber}`, summary: `Aligned the floor (shift ${value.dx}, ${value.dy})`,
+  });
+  await batch.commit();
+};
+
 export const saveFloorTopology = async (
   buildingId,
   floorNumber,

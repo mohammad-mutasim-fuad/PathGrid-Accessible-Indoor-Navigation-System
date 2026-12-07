@@ -133,6 +133,24 @@ How the file is read:
 - **Categories:** the label, part of it, or an everyday word all work, for example "Cafeteria" for *Restaurant / café*.
 - **Keywords:** separate them with ";".
 
+## Floor alignment and campus health
+
+**Floor alignment.** Each floor's plan starts at its own corner, so floors scanned from differently cropped pages may not line up. On every floor above the lowest, the Map Editor's **Line up with Floor N** panel shows:
+
+- **a suggested shift**, from stairs and lifts already linked, or by matching stairs and lifts to the floor below;
+- **Apply suggestion**, or a shift entered by hand;
+- **Show Floor N underneath**, to check the result by eye.
+
+The lowest floor anchors the building grid and is never shifted. Stair and lift link suggestions, the route search and Map health all use the shift. Map health warns about a floor that looks shifted, reporting only the first wrong floor in a stack.
+
+**Campus health.** The Campus page checks the campus as you edit it:
+
+- buildings visitors can't reach from the rest of the campus;
+- buildings with no step-free route;
+- campus-map doors whose entrance was deleted;
+- loose or separate outdoor paths;
+- closed connections.
+
 ## Find my class
 
 On the Dashboard's **Find my class (timetable)** card, upload the building's timetable as a CSV file. There's a template to download; the columns are course code, course title, room, day, start and end.
