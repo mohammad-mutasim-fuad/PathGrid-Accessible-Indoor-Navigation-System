@@ -9,6 +9,9 @@
  * Firestore uses a persistent IndexedDB cache with multi-tab support, so
  * previously loaded floor documents remain readable when the PWA is offline.
  *
+ * App Check (abuse protection, see appCheck.js) starts before Firestore so
+ * every request carries its token; it stays off until a site key is set.
+ *
  * Firebase Auth is initialised in authService.js, which is only imported by
  * the lazily loaded admin portal, so public visitors never download it.
  */
@@ -20,6 +23,7 @@ import {
   persistentMultipleTabManager,
   memoryLocalCache,
 } from 'firebase/firestore';
+import { readAppCheckConfig, startAppCheck } from './appCheck';
 
 const ENV_KEYS = {
   apiKey: 'REACT_APP_FIREBASE_API_KEY',
@@ -93,11 +97,22 @@ const createFirestore = (firebaseApp) => {
   }
 };
 
+/* Spelled out for the same reason as rawConfig above. */
+const appCheckConfig = readAppCheckConfig({
+  REACT_APP_APPCHECK_SITE_KEY: process.env.REACT_APP_APPCHECK_SITE_KEY,
+  REACT_APP_APPCHECK_PROVIDER: process.env.REACT_APP_APPCHECK_PROVIDER,
+  REACT_APP_APPCHECK_DEBUG_TOKEN: process.env.REACT_APP_APPCHECK_DEBUG_TOKEN,
+  NODE_ENV: process.env.NODE_ENV,
+});
+
 let app = null;
 let db = null;
 
 if (isFirebaseConfigured) {
-  app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+  const isNewApp = getApps().length === 0;
+  app = isNewApp ? initializeApp(firebaseConfig) : getApp();
+  // Once per app (hot reloads reuse it, and App Check may only start once).
+  if (isNewApp) startAppCheck(app, appCheckConfig);
   db = createFirestore(app);
 } else if (process.env.NODE_ENV !== 'test') {
   // eslint-disable-next-line no-console

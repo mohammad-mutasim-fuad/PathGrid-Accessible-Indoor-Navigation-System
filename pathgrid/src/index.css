@@ -37,3 +37,12 @@ html[data-contrast="high"] {
     scroll-behavior: auto !important;
   }
 }
+
+/*
+ * App Check's invisible reCAPTCHA badge would sit over the map controls.
+ * Hiding it is allowed because the Help page's Privacy section carries the
+ * reCAPTCHA notice instead (see appCheck.js).
+ */
+.grecaptcha-badge {
+  visibility: hidden;
+}

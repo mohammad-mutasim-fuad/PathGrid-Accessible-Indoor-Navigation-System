@@ -177,6 +177,21 @@ Signing in is not enough to change anything: the Firestore rules check the accou
   - For an address that already has an account, an invitation is stored. It is accepted automatically the next time that person signs in with a verified email address.
 - **Activity log:** every change made through the admin portal is written to `activity` in the same batch as the change. Only super admins can read it, and nobody can edit or delete entries.
 
+## Abuse protection (App Check)
+
+Firebase App Check makes Firestore accept requests only from this web app, so scripts and other sites cannot read or flood the database with the project's public config. It checks visitors with invisible reCAPTCHA v3: no puzzles, no login. The reCAPTCHA badge is hidden and the Help page's Privacy section shows Google's reCAPTCHA notice instead.
+
+It is **off until a site key is set** (`REACT_APP_APPCHECK_SITE_KEY` in `pathgrid/.env`), and nothing is blocked until enforcement is switched on in the Firebase console. Set it up in this order:
+
+1. **Create a reCAPTCHA v3 key** at <https://www.google.com/recaptcha/admin/create>: type *Score based (v3)*, domains `<project-id>.web.app`, `<project-id>.firebaseapp.com`, any custom domain, and `localhost`. Keep the *site key* and the *secret key*.
+2. **Register the web app with App Check:** Firebase console → *Build → App Check → Apps* → the web app → *reCAPTCHA* → paste the **secret key** → *Save*.
+3. **Add the site key:** put the **site key** in `pathgrid/.env` as `REACT_APP_APPCHECK_SITE_KEY=...`, then build and deploy hosting.
+4. **Watch before enforcing:** *App Check → APIs → Cloud Firestore* shows verified vs. unverified requests. Wait until nearly all are verified (give older open tabs and installed copies a day or two to update).
+5. **Enforce for Cloud Firestore only:** *App Check → APIs → Cloud Firestore → Enforce*. Leave *Authentication* unenforced: creating admin accounts uses a separate, temporary Firebase app.
+6. **Local development after enforcing:** set `REACT_APP_APPCHECK_DEBUG_TOKEN=true` in `pathgrid/.env`, run `npm start`, copy the debug token printed in the browser console, and add it under *App Check → Apps → ⋮ → Manage debug tokens*. Debug tokens are ignored in production builds. The rules tests use the emulator, which App Check does not affect.
+
+To undo: *Unenforce* in the console (takes effect within minutes). Removing the site key and redeploying only matters after that.
+
 ## Deploy
 
 ```bash
