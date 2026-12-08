@@ -1,11 +1,12 @@
 import {
-  useCallback, useEffect, useMemo, useRef,
+  useCallback, useEffect, useMemo, useRef, useState,
 } from 'react';
 import { TransformComponent, TransformWrapper } from 'react-zoom-pan-pinch';
 import { Maximize, Minus, Plus } from 'lucide-react';
 import { drawFloor, getRenderScale, isOutOfServiceElevator } from './mapRenderer';
 import { getPathSegmentsForFloor } from '../services/routeUtils';
 import useFloorPlanImage from '../hooks/useFloorPlanImage';
+import { symbolScaleForZoom, zoomLimits } from '../services/mapViewport';
 
 export const ZoomButton = ({ label, onClick, children }) => (
   <button
@@ -54,6 +55,14 @@ export default function MapCanvas({
   const containerRef = useRef(null);
   const transformRef = useRef(null);
   const image = useFloorPlanImage(floorPlanImageUrl);
+  // Size of the view (zoom limits) and the zoom-dependent symbol size.
+  const [view, setView] = useState({ width: 0, height: 0 });
+  const [symbolScale, setSymbolScale] = useState(1);
+  const limits = useMemo(() => zoomLimits(view.width, view.height, width, height), [view, width, height]);
+  const handleTransformed = useCallback((_ref, state) => {
+    const next = symbolScaleForZoom(state?.scale);
+    setSymbolScale((current) => (current === next ? current : next));
+  }, []);
 
   const routeSegments = useMemo(
     () => getPathSegmentsForFloor(routePath, floor, buildingId),
@@ -65,14 +74,14 @@ export default function MapCanvas({
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext?.('2d');
     if (!ctx) return;
-    const scale = getRenderScale();
+    const scale = getRenderScale(width, height);
     canvas.width = Math.round(width * scale);
     canvas.height = Math.round(height * scale);
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     drawFloor(ctx, {
-      width, height, nodes, edges, routeSegments, startNodeId, targetNodeId, image, activeSegments, position: focusPoint,
+      width, height, nodes, edges, routeSegments, startNodeId, targetNodeId, image, activeSegments, position: focusPoint, symbolScale,
     });
-  }, [width, height, nodes, edges, routeSegments, startNodeId, targetNodeId, image, activeSegments, focusPoint]);
+  }, [width, height, nodes, edges, routeSegments, startNodeId, targetNodeId, image, activeSegments, focusPoint, symbolScale]);
 
   // Navigation mode: centre the current step and zoom in a little. On narrow
   // screens the navigation panel covers the lower half of the map, so the
@@ -96,7 +105,8 @@ export default function MapCanvas({
     const boxW = Math.max(...xs) - Math.min(...xs) + margin * 2;
     const boxH = Math.max(...ys) - Math.min(...ys) + margin * 2;
     const fitFloor = Math.min(viewW / width, viewH / height);
-    const scale = Math.min(6, fitFloor * 4, Math.max(fitFloor, Math.min(viewW / boxW, visibleH / boxH)));
+    const { maxScale } = zoomLimits(viewW, viewH, width, height);
+    const scale = Math.min(maxScale, fitFloor * 4, Math.max(fitFloor, Math.min(viewW / boxW, visibleH / boxH)));
     const centreX = (Math.max(...xs) + Math.min(...xs)) / 2;
     const centreY = (Math.max(...ys) + Math.min(...ys)) / 2;
     // Jump instead of gliding when the visitor asked the system for less motion.
@@ -108,16 +118,29 @@ export default function MapCanvas({
   // Fit the whole floor into view on floor change and when the viewport
   // resizes; while navigating, keep the current step in view instead.
   useEffect(() => {
+    const container = containerRef.current;
+    const measure = () => {
+      if (!container) return;
+      const next = { width: container.clientWidth, height: container.clientHeight };
+      setView((current) => (current.width === next.width && current.height === next.height ? current : next));
+    };
     const fit = () => {
+      measure();
       if (!showFocus(150)) transformRef.current?.fitToView?.({ animationTime: 150 });
     };
     fit();
-    const container = containerRef.current;
     if (!container || typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(() => fit());
     observer.observe(container);
     return () => observer.disconnect();
   }, [floor, width, height, showFocus]);
+
+  // The first fit can happen before the view was measured (zoom limits not
+  // yet widened for a large plan): fit again once the limits change. Child
+  // effects run first, so the zoom library already has the new limits.
+  useEffect(() => {
+    if (!showFocus(0)) transformRef.current?.fitToView?.({ animationTime: 0 });
+  }, [limits.minScale, limits.maxScale, showFocus]);
 
   // Each new step: move to it.
   const focusX = focusPoint?.x;
@@ -140,14 +163,15 @@ export default function MapCanvas({
     <div ref={containerRef} className="absolute inset-0 touch-none bg-slate-200">
       <TransformWrapper
         ref={transformRef}
-        minScale={0.2}
-        maxScale={6}
+        minScale={limits.minScale}
+        maxScale={limits.maxScale}
         centerOnInit
         centerZoomedOut
         limitToBounds
         doubleClick={{ mode: 'zoomIn', step: 0.7 }}
         wheel={{ step: 0.15 }}
         onInit={(ref) => ref.fitToView?.({ animationTime: 0 })}
+        onTransform={handleTransformed}
       >
         {({ zoomIn, zoomOut, fitToView }) => (
           <>

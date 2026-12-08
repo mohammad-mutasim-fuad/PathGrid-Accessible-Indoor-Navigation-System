@@ -2,18 +2,38 @@
  * Imperative HTML5 Canvas drawing for one floor of the indoor map.
  * Coordinates are logical map units (same as node x/y); the caller applies
  * any device-pixel scaling to the context before calling drawFloor().
+ *
+ * Symbols, labels and route lines are designed in screen pixels at 1:1 and
+ * multiplied by the scene's `symbolScale` (mapViewport.symbolScaleForZoom),
+ * so they stay readable whether a plan is a small sketch or a 2400 px photo
+ * fitted on a phone.
  */
 import { MAP_COLORS as C } from './mapStyles';
+import { canvasRenderScale, placeLabels } from '../services/mapViewport';
 
 const GRID_SPACING = 50;
-const LABEL_FONT = '600 13px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const LABEL_FONT_SIZE = 13;
+const LABEL_FONT_FAMILY = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 const GLYPH_FONT = '700 11px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 const LABELLED_TYPES = new Set(['room', 'restroom', 'entrance', 'elevator', 'stairs']);
 
-/** Extra canvas resolution so maps stay crisp when zoomed in, capped for memory. */
-export const getRenderScale = () => {
+/**
+ * Extra canvas resolution so maps stay crisp when zoomed in, capped for
+ * memory and kept within browser canvas limits for the map's size (large
+ * plans would otherwise draw nothing in Safari).
+ */
+export const getRenderScale = (width, height) => {
   const dpr = typeof window !== 'undefined' && window.devicePixelRatio ? window.devicePixelRatio : 1;
-  return Math.min(dpr * 2, 3);
+  return canvasRenderScale(width, height, dpr);
+};
+
+/** Runs `draw` with the context moved to (x, y) and scaled by `scale` (symbols are drawn around 0, 0). */
+const atScale = (ctx, x, y, scale, draw) => {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  draw();
+  ctx.restore();
 };
 
 export const isOutOfServiceElevator = (node) =>
@@ -75,7 +95,7 @@ const EDGE_STYLES = {
   closed: { color: C.outOfService, width: 4, dash: [10, 6] },
 };
 
-const drawEdges = (ctx, edges, nodeById) => {
+const drawEdges = (ctx, edges, nodeById, m = 1) => {
   ctx.lineCap = 'round';
   edges.forEach((edge) => {
     const a = nodeById.get(edge.source);
@@ -83,8 +103,8 @@ const drawEdges = (ctx, edges, nodeById) => {
     if (!a || !b) return;
     const style = EDGE_STYLES[edgeStatus(edge, nodeById)];
     ctx.strokeStyle = style.color;
-    ctx.lineWidth = style.width;
-    ctx.setLineDash(style.dash);
+    ctx.lineWidth = style.width * m;
+    ctx.setLineDash(style.dash.map((d) => d * m));
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
     ctx.lineTo(b.x, b.y);
@@ -93,15 +113,16 @@ const drawEdges = (ctx, edges, nodeById) => {
   ctx.setLineDash([]);
 };
 
-const drawArrowhead = (ctx, a, b) => {
+const drawArrowhead = (ctx, a, b, m = 1) => {
   const length = Math.hypot(b.x - a.x, b.y - a.y);
-  if (length < 40) return;
+  if (length < 40 * m) return;
   const angle = Math.atan2(b.y - a.y, b.x - a.x);
   const mx = (a.x + b.x) / 2;
   const my = (a.y + b.y) / 2;
   ctx.save();
   ctx.translate(mx, my);
   ctx.rotate(angle);
+  ctx.scale(m, m);
   ctx.fillStyle = C.routeHalo;
   ctx.beginPath();
   ctx.moveTo(5, 0);
@@ -112,13 +133,13 @@ const drawArrowhead = (ctx, a, b) => {
   ctx.restore();
 };
 
-const drawRoute = (ctx, segments) => {
+const drawRoute = (ctx, segments, m = 1) => {
   if (segments.length === 0) return;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   [[C.routeHalo, 14], [C.route, 8]].forEach(([color, width]) => {
     ctx.strokeStyle = color;
-    ctx.lineWidth = width;
+    ctx.lineWidth = width * m;
     ctx.beginPath();
     segments.forEach(([a, b]) => {
       ctx.moveTo(a.x, a.y);
@@ -126,7 +147,7 @@ const drawRoute = (ctx, segments) => {
     });
     ctx.stroke();
   });
-  segments.forEach(([a, b]) => drawArrowhead(ctx, a, b));
+  segments.forEach(([a, b]) => drawArrowhead(ctx, a, b, m));
 };
 
 const drawGlyphText = (ctx, text, x, y) => {
@@ -236,29 +257,73 @@ export const drawNodeSymbol = (ctx, node) => {
   }
 };
 
-const LABEL_EDGE_MARGIN = 6;
+const labelText = (node) => (isOutOfServiceElevator(node) ? `${node.name} - OUT OF SERVICE` : node.name);
 
-const drawLabel = (ctx, node, canvasWidth, canvasHeight, hasPin = false) => {
-  const text = isOutOfServiceElevator(node) ? `${node.name} - OUT OF SERVICE` : node.name;
-  if (!text) return;
-  const above = node.y < canvasHeight / 2;
-  // A destination pin rises ~36 units above its node; lift the label clear of it.
-  const ty = above ? node.y - (hasPin ? 40 : 20) : node.y + 20;
-  ctx.font = LABEL_FONT;
-  // Keep the whole label inside the canvas so edge nodes aren't clipped.
-  const half = ctx.measureText(text).width / 2;
-  const tx = Math.min(
-    Math.max(node.x, half + LABEL_EDGE_MARGIN),
-    canvasWidth - half - LABEL_EDGE_MARGIN,
-  );
-  ctx.textAlign = 'center';
-  ctx.textBaseline = above ? 'bottom' : 'top';
+/** Lower draws first and wins a contested spot. */
+const labelPriority = (node, { startNodeId, targetNodeId, routeNodeIds }) => {
+  if (node.id === targetNodeId) return 0;
+  if (node.id === startNodeId) return 1;
+  if (routeNodeIds.has(node.id)) return 2;
+  if (node.type !== 'room') return 3;
+  return 4;
+};
+
+/**
+ * Names places without overlapping labels: the destination, start and places
+ * on the route first, then landmarks (elevators, stairs, entrances,
+ * restrooms), then rooms. Labels with no free spot are left out until the
+ * visitor zooms in (labels shrink in map units as the map is enlarged).
+ */
+const drawLabels = (ctx, nodes, {
+  width, height, startNodeId, targetNodeId, routeNodeIds, m,
+}) => {
+  const fontSize = LABEL_FONT_SIZE * m;
+  ctx.font = `600 ${fontSize}px ${LABEL_FONT_FAMILY}`;
+  const byId = new Map();
+  const labels = nodes
+    .filter((node) => LABELLED_TYPES.has(node.type) && labelText(node))
+    .map((node) => {
+      byId.set(node.id, node);
+      const isTarget = node.id === targetNodeId;
+      return {
+        id: node.id,
+        x: node.x,
+        y: node.y,
+        width: ctx.measureText(labelText(node)).width,
+        height: fontSize * 1.15,
+        // Clear of the symbol; above a destination, clear of its pin too.
+        gap: 16 * m,
+        priority: labelPriority(node, { startNodeId, targetNodeId, routeNodeIds }),
+        always: isTarget || node.id === startNodeId,
+        preferred: 'below',
+      };
+    });
+  // Markers labels must not cover (symbols are at most ~26 units across at 1:1).
+  const obstacles = nodes
+    .filter((node) => node.type !== 'corridor')
+    .map((node) => ({
+      id: node.id, left: node.x - 12 * m, top: node.y - 12 * m, right: node.x + 12 * m, bottom: node.y + 12 * m,
+    }));
+  const target = nodes.find((node) => node.id === targetNodeId);
+  if (target) {
+    obstacles.push({
+      id: target.id, left: target.x - 13 * m, top: target.y - 36 * m, right: target.x + 13 * m, bottom: target.y,
+    });
+  }
   ctx.lineJoin = 'round';
-  ctx.lineWidth = 4;
-  ctx.strokeStyle = C.labelHalo;
-  ctx.strokeText(text, tx, ty);
-  ctx.fillStyle = isOutOfServiceElevator(node) ? C.outOfService : C.label;
-  ctx.fillText(text, tx, ty);
+  ctx.lineWidth = 4 * m;
+  placeLabels(labels, { width, height, margin: 6 * m }, obstacles).forEach((place) => {
+    const node = byId.get(place.id);
+    const text = labelText(node);
+    // The destination pin rises above its node: a label placed above moves up past it.
+    const y = place.baseline === 'bottom' && node.id === targetNodeId ? place.y - 22 * m : place.y;
+    ctx.textAlign = place.align;
+    ctx.textBaseline = place.baseline;
+    ctx.strokeStyle = C.labelHalo;
+    ctx.strokeText(text, place.x, y);
+    ctx.fillStyle = isOutOfServiceElevator(node) ? C.outOfService : C.label;
+    ctx.fillText(text, place.x, y);
+  });
 };
 
 /** Start marker (ring) or destination marker (pin). Exported for the legend. */
@@ -300,13 +365,13 @@ export const drawEndpointMarker = (ctx, node, kind) => {
 
 /** Navigation mode: the current step drawn over the route, in a strong colour. */
 const STEP_COLOR = '#b45309';
-const drawActiveStep = (ctx, segments) => {
+const drawActiveStep = (ctx, segments, m = 1) => {
   if (!segments?.length) return;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   [['#ffffff', 16], [STEP_COLOR, 9]].forEach(([color, lineWidth]) => {
     ctx.strokeStyle = color;
-    ctx.lineWidth = lineWidth;
+    ctx.lineWidth = lineWidth * m;
     ctx.beginPath();
     segments.forEach(([a, b]) => {
       ctx.moveTo(a.x, a.y);
@@ -317,47 +382,55 @@ const drawActiveStep = (ctx, segments) => {
 };
 
 /** Navigation mode: where the current step starts ("you are here"). */
-const drawPosition = (ctx, point) => {
+const drawPosition = (ctx, point, m = 1) => {
   if (!point) return;
-  ctx.fillStyle = 'rgba(29, 78, 216, 0.18)';
-  ctx.beginPath();
-  ctx.arc(point.x, point.y, 22, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.arc(point.x, point.y, 10, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#1d4ed8';
-  ctx.beginPath();
-  ctx.arc(point.x, point.y, 7, 0, Math.PI * 2);
-  ctx.fill();
+  atScale(ctx, point.x, point.y, m, () => {
+    ctx.fillStyle = 'rgba(29, 78, 216, 0.18)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(0, 0, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1d4ed8';
+    ctx.beginPath();
+    ctx.arc(0, 0, 7, 0, Math.PI * 2);
+    ctx.fill();
+  });
 };
 
 /**
  * Draws a complete floor.
  * @param {CanvasRenderingContext2D} ctx
  * @param {{ width, height, nodes, edges, routeSegments, startNodeId, targetNodeId, image, imageOpacity?,
- *           activeSegments?, position? }} scene - activeSegments/position: navigation mode
+ *           activeSegments?, position?, symbolScale? }} scene - activeSegments/position: navigation mode;
+ *   symbolScale: size of symbols, labels and lines relative to their 1:1 design (default 1)
  */
 export const drawFloor = (ctx, scene) => {
   const {
     width, height, nodes, edges, routeSegments, startNodeId, targetNodeId, image, imageOpacity = 1,
-    activeSegments = [], position = null,
+    activeSegments = [], position = null, symbolScale = 1,
   } = scene;
+  const m = symbolScale > 0 ? symbolScale : 1;
   const nodeById = new Map(nodes.map((node) => [node.id, node]));
+  const routeNodeIds = new Set(routeSegments.flatMap(([a, b]) => [a.id, b.id]));
 
   drawBackground(ctx, width, height, image, imageOpacity);
-  drawEdges(ctx, edges, nodeById);
-  drawRoute(ctx, routeSegments);
-  drawActiveStep(ctx, activeSegments);
-  nodes.forEach((node) => drawNodeSymbol(ctx, node));
-  nodes
-    .filter((node) => LABELLED_TYPES.has(node.type))
-    .forEach((node) => drawLabel(ctx, node, width, height, node.id === targetNodeId));
+  drawEdges(ctx, edges, nodeById, m);
+  drawRoute(ctx, routeSegments, m);
+  drawActiveStep(ctx, activeSegments, m);
+  nodes.forEach((node) => {
+    if (m === 1) drawNodeSymbol(ctx, node);
+    else atScale(ctx, node.x, node.y, m, () => drawNodeSymbol(ctx, { ...node, x: 0, y: 0 }));
+  });
+  drawLabels(ctx, nodes, {
+    width, height, startNodeId, targetNodeId, routeNodeIds, m,
+  });
 
   const start = nodeById.get(startNodeId);
   const target = nodeById.get(targetNodeId);
-  if (start) drawEndpointMarker(ctx, start, 'start');
-  if (target) drawEndpointMarker(ctx, target, 'target');
-  drawPosition(ctx, position);
+  if (start) atScale(ctx, start.x, start.y, m, () => drawEndpointMarker(ctx, { x: 0, y: 0 }, 'start'));
+  if (target) atScale(ctx, target.x, target.y, m, () => drawEndpointMarker(ctx, { x: 0, y: 0 }, 'target'));
+  drawPosition(ctx, position, m);
 };

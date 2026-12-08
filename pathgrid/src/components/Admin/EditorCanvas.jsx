@@ -1,9 +1,12 @@
-import { useEffect, useRef } from 'react';
+import {
+  useEffect, useMemo, useRef, useState,
+} from 'react';
 import { TransformComponent, TransformWrapper } from 'react-zoom-pan-pinch';
 import { Maximize, Minus, Plus } from 'lucide-react';
 import { drawFloor, getRenderScale } from '../mapRenderer';
 import { ZoomButton } from '../MapCanvas';
 import useFloorPlanImage from '../../hooks/useFloorPlanImage';
+import { zoomLimits } from '../../services/mapViewport';
 
 const DRAG_THRESHOLD_PX = 5;
 const NODE_HIT_PX = 16;
@@ -216,12 +219,15 @@ export default function EditorCanvas({
   const transformRef = useRef(null);
   const pointerDownRef = useRef(null);
   const image = useFloorPlanImage(floorPlanImageUrl);
+  // Zoom limits that always let a large plan fit the editor.
+  const [view, setView] = useState({ width: 0, height: 0 });
+  const limits = useMemo(() => zoomLimits(view.width, view.height, width, height, { maxZoom: 8 }), [view, width, height]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext?.('2d');
     if (!ctx) return;
-    const scale = getRenderScale();
+    const scale = getRenderScale(width, height);
     canvas.width = Math.round(width * scale);
     canvas.height = Math.round(height * scale);
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
@@ -235,14 +241,25 @@ export default function EditorCanvas({
   }, [width, height, nodes, edges, image, planOpacity, measurement, draft, ghost, selection, connectSourceId]);
 
   useEffect(() => {
-    const fit = () => transformRef.current?.fitToView?.({ animationTime: 0 });
-    fit();
     const container = containerRef.current;
+    const fit = () => {
+      if (container) {
+        const next = { width: container.clientWidth, height: container.clientHeight };
+        setView((current) => (current.width === next.width && current.height === next.height ? current : next));
+      }
+      transformRef.current?.fitToView?.({ animationTime: 0 });
+    };
+    fit();
     if (!container || typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(() => fit());
     observer.observe(container);
     return () => observer.disconnect();
   }, [width, height]);
+
+  // Fit again once the limits are widened for the measured view.
+  useEffect(() => {
+    transformRef.current?.fitToView?.({ animationTime: 0 });
+  }, [limits.minScale, limits.maxScale]);
 
   const handlePointerDown = (event) => {
     pointerDownRef.current = { x: event.clientX, y: event.clientY };
@@ -266,8 +283,8 @@ export default function EditorCanvas({
     <div ref={containerRef} className="relative h-full w-full touch-none overflow-hidden rounded-xl border border-slate-300 bg-slate-200">
       <TransformWrapper
         ref={transformRef}
-        minScale={0.2}
-        maxScale={8}
+        minScale={limits.minScale}
+        maxScale={limits.maxScale}
         centerOnInit
         centerZoomedOut
         limitToBounds
