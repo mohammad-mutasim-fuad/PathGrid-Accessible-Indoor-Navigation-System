@@ -13,12 +13,15 @@ import { applyDisplayPreferences, loadPreferences, savePreferences } from '../se
 import { ROUTE_PANEL_ID } from '../components/RoomSelector';
 import QrScanner from '../components/QrScanner';
 import ReportProblemDialog from '../components/ReportProblemDialog';
+import OfflineSaveCard from '../components/OfflineSaveCard';
+import useOnlineStatus from '../hooks/useOnlineStatus';
 import { parseScannedCode, resolveScannedStart, SCAN_MESSAGES } from '../services/qrScan';
 import { buildNavigationSteps, stepSegments } from '../services/navigationSteps';
 import { buildVisitorNotices } from '../services/closures';
 import { findNearest, findShortestPath } from '../services/aStarEngine';
 import {
-  getFloorPlan, getTimetable, listBuildings, loadBuildingGraph, loadCampusForBuilding, subscribeToMapUpdates,
+  getFloorPlan, getSavedHomeBuildingId, getTimetable, listBuildings, loadBuildingGraph, loadCampusForBuilding,
+  subscribeToMapUpdates,
 } from '../services/dbService';
 import { campusNodeId, createCampusSite } from '../services/campusGraph';
 import { SITE_ID } from '../services/campusService';
@@ -51,9 +54,19 @@ const NEAREST = [
 
 const resolveBuildingId = async (requestedId) => {
   if (requestedId) return requestedId;
-  const buildings = await listBuildings();
-  if (buildings.length === 0) throw new Error('No buildings are available yet.');
-  return buildings[0].building_id;
+  let buildings = [];
+  try {
+    buildings = await listBuildings();
+  } catch (error) {
+    // Offline with nothing cached: open the map the visitor saved, if any.
+    const savedId = await getSavedHomeBuildingId();
+    if (savedId) return savedId;
+    throw error;
+  }
+  if (buildings.length > 0) return buildings[0].building_id;
+  const savedId = await getSavedHomeBuildingId();
+  if (savedId) return savedId;
+  throw new Error('No buildings are available yet.');
 };
 
 /**
@@ -112,6 +125,7 @@ export default function NavigationPage() {
   // Timetables of the buildings on the map, for course-code search.
   const [timetables, setTimetables] = useState([]);
   const [reloadKey, setReloadKey] = useState(0);
+  const isOnline = useOnlineStatus();
 
   const facilityUpdateRef = useRef(false);
   // Destination links (?to=): applied once; route automatically when a start is known.
@@ -204,6 +218,22 @@ export default function NavigationPage() {
     () => getFloorGraph(graph, activeFloor, viewBuildingId),
     [graph, activeFloor, viewBuildingId],
   );
+  // What "Use without internet" saves and compares against.
+  const offlineCurrent = useMemo(() => {
+    if (!buildingData) return null;
+    if (!site) return { campus: null, buildings: [buildingData.building] };
+    return {
+      campus: site.campus,
+      buildings: [...site.buildings.values()]
+        .map(({ building }) => building)
+        .filter((building) => building.building_id !== SITE_ID),
+    };
+  }, [buildingData, site]);
+  // A map opened from the saved copy switches to the live one once back online.
+  const showingSavedCopy = buildingData?.source === 'offline';
+  useEffect(() => {
+    if (isOnline && showingSavedCopy) setReloadKey((key) => key + 1);
+  }, [isOnline, showingSavedCopy]);
   const campusBuildings = useMemo(() => (campusMode
     ? [...site.buildings.values()]
       .map(({ building }) => ({ id: building.building_id, name: building.building_name ?? building.building_id }))
@@ -622,6 +652,14 @@ export default function NavigationPage() {
                   .map((level) => `${level.buildingId}#${level.floor}`)).size}
                 routeError={routeError}
                 onStepSelect={handleStepSelect}
+                footer={homeBuildingId && offlineCurrent && (
+                  <OfflineSaveCard
+                    buildingId={homeBuildingId}
+                    placeName={site?.campus.campus_name ?? buildingData.building.building_name ?? 'this building'}
+                    current={offlineCurrent}
+                    source={buildingData.source}
+                  />
+                )}
               />
             )}
 

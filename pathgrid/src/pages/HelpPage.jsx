@@ -97,6 +97,12 @@ export default function HelpPage() {
             Once a building map has loaded, routing keeps working without a connection, because all route
             calculations happen on your device.
           </p>
+          <p>
+            Going somewhere with a weak signal? Choose <strong>Save for offline use</strong> at the bottom of the
+            route planner. PathGrid keeps the whole campus (every building, floor plan and the outdoor map) on your
+            device, opens it whenever there is no connection, and updates it automatically when the map changes.
+            Choose <strong>Remove saved map</strong> to free the space again.
+          </p>
         </Section>
 
         <Section id="help-privacy" icon={ShieldCheck} title="Privacy">

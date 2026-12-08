@@ -221,6 +221,7 @@ function DirectionsList({ steps, onStepSelect }) {
  * @param {string|null} [props.qrStartNodeId] - resolved QR start id (defaults to the URL's ?start=)
  * @param {{ id: string, label: string, onSelect: () => void }[]} [props.quickActions] - e.g. "Nearest restroom"
  * @param {string|null} [props.shareUrl] - link to the chosen destination, for "Share directions"
+ * @param {import('react').ReactNode} [props.footer] - shown at the end of the panel (e.g. "Use without internet")
  * @param {() => void} [props.onStartNavigation] - opens turn-by-turn navigation for the route
  * @param {() => void} [props.onScanSign] - opens the camera to scan a "you are here" sign
  * @param {{ key: string, text: string }[]} [props.notices] - temporary closures and notices
@@ -260,6 +261,7 @@ export default function RoomSelector({
   qrStartNodeId,
   quickActions = [],
   shareUrl = null,
+  footer = null,
 }) {
   const [searchParams] = useSearchParams();
   const [isExpanded, setIsExpanded] = useState(true);
@@ -533,6 +535,7 @@ export default function RoomSelector({
             </div>
           </div>
         )}
+        {footer}
       </div>
     </section>
   );

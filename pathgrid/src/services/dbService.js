@@ -8,7 +8,8 @@
  *   campuses/{campus_id}               buildings of a campus + connections between them
  *   building_packs/{building_id}__v{n} one-read copy of a published version (visitorPack)
  *
- * Public reads fall back to src/data/mockMapData.json when Firebase is not
+ * Public reads fall back to maps the visitor saved for offline use
+ * (offlineStore), then to src/data/mockMapData.json, when Firebase is not
  * configured or the network/cache cannot serve the request. Admin writes
  * always require a live, authenticated Firestore connection.
  */
@@ -42,6 +43,7 @@ import {
   MAX_UNITS_PER_METER, MIN_UNITS_PER_METER, rescaleTopology,
 } from './distance';
 import { SITE_FIELDS, validateCampus } from './campusService';
+import { isRoutableCampus } from './campusGraph';
 import {
   newBuildingDocuments, removeBuildingFromCampus, validateBuildingDetails, validateNewBuilding,
 } from './buildingService';
@@ -59,6 +61,8 @@ import {
 import {
   buildPackDoc, packDocId, PACKS_COLLECTION, readPackDoc,
 } from './visitorPack';
+import { getAllSites, isOfflineStoreAvailable } from './offlineStore';
+import { findOfflinePlan, findOfflineSite, readOfflineBuilding } from './offlineMaps';
 import mockMapData from '../data/mockMapData.json';
 
 export { FLOOR_PLANS_COLLECTION };
@@ -189,13 +193,20 @@ export const getCampus = async (campusId) => {
   return snap.exists() ? normalizeCampus(snap.id, snap.data()) : null;
 };
 
-/**
- * Public: the routable campus a building belongs to, with every member
- * building loaded ({ campus, buildings: [{ building, floors }] }), or null
- * when the building is in no campus (or the campus has nothing to route
- * across). Member buildings that fail to load are left out.
- */
-export const loadCampusForBuilding = async (buildingId) => {
+/** The saved campus holding a building ({ campus, buildings }), or null. */
+const loadSavedCampus = async (buildingId) => {
+  const record = await getSavedSite(buildingId);
+  if (!record?.campus) return null;
+  const loaded = await Promise.all(record.buildings.map(async (entry) => {
+    const content = await loadSavedContent(entry.building_id, record);
+    if (!content) return null;
+    const { building, floors } = toGraphData(content, 'offline');
+    return { building, floors };
+  }));
+  return { campus: record.campus, buildings: loaded.filter(Boolean) };
+};
+
+const loadLiveCampus = async (buildingId) => {
   // Campuses and building documents in one round trip; each member then
   // needs a single read (its visitor pack) instead of one per floor.
   const [campuses, buildingDocs] = await Promise.all([
@@ -203,8 +214,7 @@ export const loadCampusForBuilding = async (buildingId) => {
     isFirebaseConfigured ? listBuildings().catch(() => []) : [],
   ]);
   const campus = campuses.find((c) => c.building_ids.includes(buildingId));
-  if (!campus || !(campus.building_ids.length > 1 || campus.connections.length > 0
-    || (campus.site_topology?.nodes?.length ?? 0) > 0)) return null;
+  if (!campus || !isRoutableCampus(campus)) return null;
   const known = new Map(buildingDocs.map((b) => [b.id, b]));
   const loaded = await Promise.all(campus.building_ids.map(async (id) => {
     try {
@@ -217,6 +227,27 @@ export const loadCampusForBuilding = async (buildingId) => {
     }
   }));
   return { campus, buildings: loaded.filter(Boolean) };
+};
+
+/**
+ * Public: the routable campus a building belongs to, with every member
+ * building loaded ({ campus, buildings: [{ building, floors }] }), or null
+ * when the building is in no campus (or the campus has nothing to route
+ * across). Member buildings that fail to load are left out. Offline, or
+ * when Firestore cannot answer, a campus saved for offline use is opened.
+ */
+export const loadCampusForBuilding = async (buildingId) => {
+  if (isFirebaseConfigured && isKnownOffline()) {
+    const saved = await loadSavedCampus(buildingId);
+    if (saved) return saved;
+  }
+  try {
+    return await loadLiveCampus(buildingId);
+  } catch (error) {
+    const saved = isFirebaseConfigured ? await loadSavedCampus(buildingId) : null;
+    if (saved) return saved;
+    throw error;
+  }
 };
 
 /** Fields a campus document may contain (mirrors firestore.rules). */
@@ -366,21 +397,117 @@ export const getBuildingFloors = async (buildingId) => {
     .sort((a, b) => a.floor_number - b.floor_number);
 };
 
+/* ------------------------------------------------------------------------- */
+/* Maps saved for offline use (offline campus download)                       */
+/* ------------------------------------------------------------------------- */
+
+/** True when the browser reports no connection (it is only reliable that way round). */
+const isKnownOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+
+/** Saved site records ([] when there are none or the device cannot store them). */
+export const listSavedSites = async () => {
+  if (!isOfflineStoreAvailable()) return [];
+  try {
+    return await getAllSites();
+  } catch (error) {
+    // eslint-disable-next-line no-console
+    console.warn('[PathGrid] Saved offline maps could not be read.', error);
+    return [];
+  }
+};
+
+/** The saved site record holding a building, or null. */
+export const getSavedSite = async (buildingId) => findOfflineSite(await listSavedSites(), buildingId);
+
+/** The building a visitor last saved for offline use, or null (opens the map with no building in the link). */
+export const getSavedHomeBuildingId = async () => {
+  const [latest] = (await listSavedSites())
+    .filter((record) => record?.home_building_id)
+    .sort((a, b) => String(b.saved_at ?? '').localeCompare(String(a.saved_at ?? '')));
+  return latest?.home_building_id ?? null;
+};
+
+/** A building's saved content (see loadBuildingContent), or null. */
+const loadSavedContent = async (buildingId, record) => {
+  const site = record ?? await getSavedSite(buildingId);
+  if (!site) return null;
+  try {
+    return await readOfflineBuilding(site, buildingId);
+  } catch (error) {
+    // eslint-disable-next-line no-console
+    console.warn(`[PathGrid] Saved offline copy of "${buildingId}" is unusable.`, error);
+    return null;
+  }
+};
+
+/* ------------------------------------------------------------------------- */
+/* Public map loading                                                         */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * A building as visitors see it, before temporary closures are applied:
+ * { building, floors, closures, version } where `version` is the published
+ * version shown, or null for a building that shows its live edits. Also
+ * what offline downloads save (offlineMaps).
+ *
+ * @param {string} buildingId
+ * @param {{ building?: object }} [options] the building document when the
+ *   caller already has it (saves a read)
+ */
+export const loadBuildingContent = async (buildingId, { building: knownBuilding } = {}) => {
+  assertBuildingId(buildingId);
+  const building = knownBuilding ?? await getBuilding(buildingId);
+  if (!building) throw new Error(`Building "${buildingId}" was not found.`);
+  // Temporary closures live on the building and apply without publishing.
+  const closures = Array.isArray(building.closures) ? building.closures : [];
+  // Published buildings show their published version, not the live edits.
+  if (isPublished(building)) {
+    const published = await loadPublishedVersion(buildingId, building.published_version, building.published_at);
+    if (published) {
+      return {
+        building: { ...building, ...published.building },
+        floors: published.floors,
+        closures,
+        version: building.published_version,
+      };
+    }
+  }
+  return {
+    building, floors: await getBuildingFloors(buildingId), closures, version: null,
+  };
+};
+
+/** loadBuildingGraph's result for some content. */
+const toGraphData = ({
+  building, floors, closures, version,
+}, source) => {
+  const open = applyClosures(floors, closures);
+  const data = {
+    building,
+    floors: open,
+    graph: buildBuildingGraph(open, building.transition_weights),
+    source,
+  };
+  if (Number.isInteger(version)) data.version = version;
+  return data;
+};
+
 /**
  * Loads everything the public map needs for one building and merges the
  * floors into a single routable graph for aStarEngine.
  *
- * Firestore's persistent cache serves previously loaded data offline; if
- * neither the network nor the cache can answer, bundled mock data is used
- * when it contains the requested building.
+ * Offline, a copy the visitor saved for offline use is opened first.
+ * Otherwise Firestore answers (its persistent cache serves previously
+ * loaded data offline); if neither the network nor the cache can, the saved
+ * copy is used, then bundled mock data when it contains the building.
  *
  * @param {string} buildingId
  * @param {{ building?: object }} [options] the building document when the
  *   caller already has it (saves a read)
  * @returns {Promise<{ building: object, floors: object[], graph: {nodes, edges},
- *                     source: 'firestore' | 'mock' }>}
+ *                     source: 'firestore' | 'offline' | 'mock', version?: number }>}
  */
-export const loadBuildingGraph = async (buildingId, { building: knownBuilding } = {}) => {
+export const loadBuildingGraph = async (buildingId, options = {}) => {
   assertBuildingId(buildingId);
 
   const fromMock = () => {
@@ -399,32 +526,20 @@ export const loadBuildingGraph = async (buildingId, { building: knownBuilding } 
 
   if (!isFirebaseConfigured) return fromMock();
 
+  if (isKnownOffline()) {
+    const saved = await loadSavedContent(buildingId);
+    if (saved) return toGraphData(saved, 'offline');
+  }
+
   try {
-    const building = knownBuilding ?? await getBuilding(buildingId);
-    if (!building) throw new Error(`Building "${buildingId}" was not found.`);
-    // Published buildings show their published version, not the live edits.
-    if (isPublished(building)) {
-      const published = await loadPublishedVersion(buildingId, building.published_version, building.published_at);
-      if (published) {
-        // Temporary closures live on the building and apply without publishing.
-        const open = applyClosures(published.floors, building.closures);
-        return {
-          building: { ...building, ...published.building },
-          floors: open,
-          graph: buildBuildingGraph(open, published.building.transition_weights),
-          source: 'firestore',
-          version: building.published_version,
-        };
-      }
-    }
-    const floors = applyClosures(await getBuildingFloors(buildingId), building.closures);
-    return {
-      building,
-      floors,
-      graph: buildBuildingGraph(floors, building.transition_weights),
-      source: 'firestore',
-    };
+    return toGraphData(await loadBuildingContent(buildingId, options), 'firestore');
   } catch (error) {
+    const saved = await loadSavedContent(buildingId);
+    if (saved) {
+      // eslint-disable-next-line no-console
+      console.warn(`[PathGrid] Opening the saved offline copy of "${buildingId}".`, error);
+      return toGraphData(saved, 'offline');
+    }
     if (getMockBuilding(buildingId)) {
       // eslint-disable-next-line no-console
       console.warn(`[PathGrid] Falling back to mock data for "${buildingId}".`, error);
@@ -1157,8 +1272,19 @@ export const deleteFloor = async (buildingId, floorNumber) => {
 export const getFloorPlan = async (docId, collection = FLOOR_PLANS_COLLECTION) => {
   if (!isFirebaseConfigured || !docId) return null;
   if (![FLOOR_PLANS_COLLECTION, SITE_PLANS_COLLECTION].includes(collection)) return null;
-  const snap = await getDoc(doc(db, collection, docId));
-  return snap.exists() ? snap.data() : null;
+  const fromSaved = async () => findOfflinePlan(await listSavedSites(), docId, collection);
+  if (isKnownOffline()) {
+    const saved = await fromSaved();
+    if (saved) return saved;
+  }
+  try {
+    const snap = await getDoc(doc(db, collection, docId));
+    return snap.exists() ? snap.data() : null;
+  } catch (error) {
+    const saved = await fromSaved();
+    if (saved) return saved;
+    throw error;
+  }
 };
 
 const assertStorablePlan = (plan) => {

@@ -34,7 +34,7 @@ describe('OfflineBanner', () => {
   test('appears when the browser starts offline', () => {
     online = false;
     render(<OfflineBanner />);
-    expect(screen.getByRole('status')).toHaveTextContent("You're offline. Maps you've already opened still work");
+    expect(screen.getByRole('status')).toHaveTextContent("You're offline. Saved maps and maps you've already opened still work");
   });
 
   test('reacts to offline and online events', () => {
