@@ -58,13 +58,18 @@ const resolveBuildingId = async (requestedId) => {
 
 /**
  * The requested building plus, when it belongs to a routable campus, the
- * whole campus (step 7). Campus problems never block the building's map.
+ * whole campus (step 7), fetched side by side so the network round trips
+ * overlap. Campus problems never block the building's map.
  */
 const loadSite = async (buildingId) => {
-  const data = await loadBuildingGraph(buildingId);
+  const campusLoad = Promise.resolve().then(() => loadCampusForBuilding(buildingId)).catch((error) => {
+    // eslint-disable-next-line no-console
+    console.warn('[PathGrid] Campus could not be loaded; showing the building only.', error);
+    return null;
+  });
+  const [data, campus] = await Promise.all([loadBuildingGraph(buildingId), campusLoad]);
   let site = null;
   try {
-    const campus = await loadCampusForBuilding(buildingId);
     if (campus) site = createCampusSite(campus);
   } catch (error) {
     // eslint-disable-next-line no-console

@@ -912,11 +912,17 @@ describe('Draft and publish (versions)', () => {
   const floorDoc = (version, extra = {}) => ({
     building_id: 'ENG_MAIN', version, floor_number: 1, floor_plan_image_url: '', graph_topology: { nodes: [], edges: [] }, ...extra,
   });
+  const packDoc = (version, extra = {}) => ({
+    building_id: 'ENG_MAIN', version, format: 1, encoding: 'gzip-base64', data: 'H4sIAAAA', floor_count: 1, created_at: NOW, ...extra,
+  });
   /** The exact writes of dbService.publishBuilding. */
   const publish = (db, version = 1, overrides = {}) => runTransaction(db, async (tx) => {
     await tx.get(doc(db, 'buildings/ENG_MAIN'));
     tx.set(doc(db, `building_versions/ENG_MAIN__v${version}`), overrides.meta ?? meta(version));
     tx.set(doc(db, overrides.floorPath ?? `building_version_floors/ENG_MAIN__v${version}__FL01`), overrides.floor ?? floorDoc(version));
+    if (overrides.pack !== null) {
+      tx.set(doc(db, overrides.packPath ?? `building_packs/ENG_MAIN__v${version}`), overrides.pack ?? packDoc(version));
+    }
     tx.update(doc(db, 'buildings/ENG_MAIN'), {
       published_version: overrides.pointer ?? version, latest_version: version, published_at: NOW, published_by: 'x', isMapUpdated: true, last_updated_timestamp: NOW,
     });
@@ -962,6 +968,38 @@ describe('Draft and publish (versions)', () => {
     await assertFails(publish(db, 1, { meta: meta(1, { extra: true }) }));
     await assertFails(publish(db, 1, { pointer: 7 }));
     await assertSucceeds(publish(db, 1));
+  });
+
+  test('visitor packs: written with their version, public, immutable', async () => {
+    await assertSucceeds(publish(listedAdminDb(), 1));
+    await assertSucceeds(getDoc(doc(publicDb(), 'building_packs/ENG_MAIN__v1')));
+    await assertFails(setDoc(doc(listedAdminDb(), 'building_packs/ENG_MAIN__v1'), packDoc(1, { data: 'forged' })));
+    await assertFails(updateDoc(doc(listedAdminDb(), 'building_packs/ENG_MAIN__v1'), { data: 'forged' }));
+    // A publish without a pack (too large to store) is still fine.
+    await assertSucceeds(publish(listedAdminDb(), 2, { pack: null }));
+  });
+
+  test('visitor packs must match a real version and a valid shape', async () => {
+    const db = listedAdminDb();
+    await assertFails(publish(db, 1, { packPath: 'building_packs/ENG_MAIN__v2' }));
+    await assertFails(publish(db, 1, { pack: packDoc(1, { encoding: 'zip' }) }));
+    await assertFails(publish(db, 1, { pack: packDoc(1, { data: 7 }) }));
+    await assertFails(publish(db, 1, { pack: packDoc(1, { extra: true }) }));
+    await assertFails(publish(db, 1, { pack: packDoc(1, { building_id: 'OTHER' }) }));
+    // No version document, no pack.
+    await assertFails(setDoc(doc(db, 'building_packs/ENG_MAIN__v5'), packDoc(5)));
+    await assertFails(publish(userDb(), 1));
+  });
+
+  test('editors add packs only to buildings they edit; restore backfills a missing pack', async () => {
+    await assertSucceeds(publish(listedAdminDb(), 1, { pack: null }));
+    await assertFails(setDoc(doc(editorDb(), 'building_packs/ENG_MAIN__v1'), packDoc(1)));
+    await env.withSecurityRulesDisabled(async (context) => {
+      await updateDoc(doc(context.firestore(), 'buildings/ENG_MAIN'), { editors: ['editor-1'] });
+    });
+    await assertSucceeds(setDoc(doc(editorDb(), 'building_packs/ENG_MAIN__v1'), packDoc(1)));
+    await assertFails(deleteDoc(doc(editorDb(), 'building_packs/ENG_MAIN__v1')));
+    await assertSucceeds(deleteDoc(doc(listedAdminDb(), 'building_packs/ENG_MAIN__v1')));
   });
 
   test('restoring points visitors at an older version (restoreBuildingVersion batch)', async () => {
