@@ -5,6 +5,7 @@ import {
 import AppHeader from '../components/AppHeader';
 import LegendSwatch from '../components/LegendSwatch';
 import { LEGEND_ITEMS } from '../components/mapStyles';
+import { getAppCheckStatus } from '../services/appCheck';
 
 function Section({ id, icon: Icon, title, children }) {
   return (
@@ -111,6 +112,20 @@ export default function HelpPage() {
             routes are found and signs are scanned. Only counts are kept: nothing about who you are, where you
             go afterwards, or search text that looks like an email address or phone number.
           </p>
+          {getAppCheckStatus() !== 'off' && (
+            <p>
+              To keep the map safe from automated abuse, PathGrid uses Google reCAPTCHA, which runs invisibly and
+              never asks you to solve a puzzle. This site is protected by reCAPTCHA and the Google
+              {' '}
+              <a href="https://policies.google.com/privacy" className="font-semibold text-blue-800 underline">Privacy Policy</a>
+              {' '}
+              and
+              {' '}
+              <a href="https://policies.google.com/terms" className="font-semibold text-blue-800 underline">Terms of Service</a>
+              {' '}
+              apply.
+            </p>
+          )}
         </Section>
       </main>
     </div>
