@@ -1,0 +1,6 @@
+{
+  "comment": "Speed budget (gzip KB). The visitor's first download is the 'initial' JS and CSS; 'chunk' is any code loaded later (admin portal, PDF import). Raise a limit only on purpose, in the same pull request that needs it.",
+  "initialJsKb": 340,
+  "initialCssKb": 12,
+  "chunkKb": 400
+}

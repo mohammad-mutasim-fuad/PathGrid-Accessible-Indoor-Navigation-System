@@ -46,7 +46,7 @@ portal offers a **demo mode** whose changes stay in the browser tab.
 
 Every pull request and every push to `main` runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on GitHub:
 
-- **Tests, lint and build:** all Jest tests, ESLint with no warnings allowed, and the production build.
+- **Tests, lint and build:** all Jest tests, ESLint with no warnings allowed, the production build and its **speed budget** (`npm run check:size`: the gzip size of what visitors download first, and of every lazy-loaded chunk, must stay under the limits in [`pathgrid/bundle-budget.json`](pathgrid/bundle-budget.json)).
 - **Firestore rules tests:** the security rules tests, run in the Firebase emulator.
 
 A pull request shows a green check when both pass. Merge only when it is green.
@@ -60,6 +60,8 @@ Visitors see the **published version** of a building, not the map admins are edi
 3. **Version history:** every publish is kept. **Restore** makes an older version live again and loads it back into the Map Editor.
 
 A building that has never been published is shown to visitors as it is edited, which was the behaviour before publishing existed. Floor plan images are not versioned: a restored version uses the current image of each floor.
+
+**Fast loading:** publishing also saves the whole version as one compressed *visitor pack* (`building_packs/{building}__v{n}`), so a visitor's phone loads a building with one read instead of one per floor, and a campus loads all its buildings side by side. Packs never change after they are written, so they cannot go out of date. Buildings published before packs existed still work (visitors read the version documents); publish again, or restore the current version, to give them a pack.
 
 ## Closures and notices
 

@@ -4,7 +4,7 @@
  * writes a version and moves the pointer, restoring copies a version back.
  */
 import {
-  listBuildingVersions, loadBuildingGraph, publishBuilding, restoreBuildingVersion, saveClosures, subscribeToMapUpdates,
+  clearPackCache, listBuildingVersions, loadBuildingGraph, publishBuilding, restoreBuildingVersion, saveClosures, subscribeToMapUpdates,
 } from './dbService';
 import { localDay } from './closures';
 
@@ -66,6 +66,7 @@ jest.mock('firebase/firestore', () => {
 const topology = (ids) => ({ nodes: ids.map((id, i) => ({ id, name: id, type: 'room', x: i * 10, y: 0 })), edges: [] });
 
 beforeEach(() => {
+  clearPackCache();
   mockStore.clear();
   mockStore.set('buildings/LIB', {
     building_id: 'LIB', building_name: 'Library', default_floor: 1, last_updated_timestamp: '2026-12-01T00:00:00.000Z',
@@ -80,7 +81,7 @@ test('never published: visitors see the building as it is edited', async () => {
 });
 
 test('after publishing, visitors see the published version, not later edits', async () => {
-  await expect(publishBuilding('LIB', { note: 'First', publishedBy: 'ana@uni.edu' })).resolves.toEqual({ version: 1, floors: 1 });
+  await expect(publishBuilding('LIB', { note: 'First', publishedBy: 'ana@uni.edu' })).resolves.toEqual({ version: 1, floors: 1, packed: true });
   expect(mockStore.get('buildings/LIB')).toMatchObject({ published_version: 1, latest_version: 1, published_by: 'ana@uni.edu' });
   expect(mockStore.get('building_versions/LIB__v1')).toMatchObject({ version: 1, note: 'First', floor_numbers: [1] });
   expect(mockStore.has('building_version_floors/LIB__v1__FL01')).toBe(true);

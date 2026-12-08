@@ -21,9 +21,21 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="PathGrid" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+
+    <!-- Speed: open the map database connection while the app code downloads. -->
+    <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin />
+    <link rel="dns-prefetch" href="https://firestore.googleapis.com" />
+
+    <!-- First paint before the JavaScript arrives; React replaces #root. -->
+    <style>
+      .pg-boot { min-height: 100dvh; display: flex; flex-direction: column; background: #f1f5f9; color: #334155;
+        font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; }
+      .pg-boot-bar { background: #0f172a; color: #fff; font-weight: 700; font-size: 1.125rem; padding: 0.875rem 1rem; }
+      .pg-boot-body { flex: 1; display: flex; align-items: center; justify-content: center; font-size: 1rem; }
+    </style>
   </head>
   <body>
     <noscript>PathGrid needs JavaScript enabled to show indoor maps and routes.</noscript>
-    <div id="root"></div>
+    <div id="root"><div class="pg-boot"><div class="pg-boot-bar">PathGrid</div><div class="pg-boot-body" role="status">Loading map…</div></div></div>
   </body>
 </html>

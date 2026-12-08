@@ -6,6 +6,7 @@
  *   floors/{building_id}_FL{nn}        one document per floor, packed graph_topology
  *   floor_plans/{building_id}_FL{nn}   compressed floor plan image (see floorPlanService)
  *   campuses/{campus_id}               buildings of a campus + connections between them
+ *   building_packs/{building_id}__v{n} one-read copy of a published version (visitorPack)
  *
  * Public reads fall back to src/data/mockMapData.json when Firebase is not
  * configured or the network/cache cannot serve the request. Admin writes
@@ -55,6 +56,9 @@ import {
   buildVersion, isPublished, nextVersion, versionDocId, versionFloorDocId, VERSION_FLOORS_COLLECTION, VERSIONS_COLLECTION,
   visitorMapStamp,
 } from './publishService';
+import {
+  buildPackDoc, packDocId, PACKS_COLLECTION, readPackDoc,
+} from './visitorPack';
 import mockMapData from '../data/mockMapData.json';
 
 export { FLOOR_PLANS_COLLECTION };
@@ -192,13 +196,19 @@ export const getCampus = async (campusId) => {
  * across). Member buildings that fail to load are left out.
  */
 export const loadCampusForBuilding = async (buildingId) => {
-  const campuses = await listCampuses();
+  // Campuses and building documents in one round trip; each member then
+  // needs a single read (its visitor pack) instead of one per floor.
+  const [campuses, buildingDocs] = await Promise.all([
+    listCampuses(),
+    isFirebaseConfigured ? listBuildings().catch(() => []) : [],
+  ]);
   const campus = campuses.find((c) => c.building_ids.includes(buildingId));
   if (!campus || !(campus.building_ids.length > 1 || campus.connections.length > 0
     || (campus.site_topology?.nodes?.length ?? 0) > 0)) return null;
+  const known = new Map(buildingDocs.map((b) => [b.id, b]));
   const loaded = await Promise.all(campus.building_ids.map(async (id) => {
     try {
-      const { building, floors } = await loadBuildingGraph(id);
+      const { building, floors } = await loadBuildingGraph(id, { building: known.get(id) });
       return { building, floors };
     } catch (error) {
       // eslint-disable-next-line no-console
@@ -364,10 +374,13 @@ export const getBuildingFloors = async (buildingId) => {
  * neither the network nor the cache can answer, bundled mock data is used
  * when it contains the requested building.
  *
+ * @param {string} buildingId
+ * @param {{ building?: object }} [options] the building document when the
+ *   caller already has it (saves a read)
  * @returns {Promise<{ building: object, floors: object[], graph: {nodes, edges},
  *                     source: 'firestore' | 'mock' }>}
  */
-export const loadBuildingGraph = async (buildingId) => {
+export const loadBuildingGraph = async (buildingId, { building: knownBuilding } = {}) => {
   assertBuildingId(buildingId);
 
   const fromMock = () => {
@@ -387,11 +400,11 @@ export const loadBuildingGraph = async (buildingId) => {
   if (!isFirebaseConfigured) return fromMock();
 
   try {
-    const building = await getBuilding(buildingId);
+    const building = knownBuilding ?? await getBuilding(buildingId);
     if (!building) throw new Error(`Building "${buildingId}" was not found.`);
     // Published buildings show their published version, not the live edits.
     if (isPublished(building)) {
-      const published = await loadPublishedVersion(buildingId, building.published_version);
+      const published = await loadPublishedVersion(buildingId, building.published_version, building.published_at);
       if (published) {
         // Temporary closures live on the building and apply without publishing.
         const open = applyClosures(published.floors, building.closures);
@@ -602,11 +615,68 @@ export const listUsage = async (buildingId, fromDay) => {
 /* Published versions (draft and publish)                                     */
 /* ------------------------------------------------------------------------- */
 
+// Packs never change once written, so decoded ones are kept for the session
+// (a refresh after a publish asks for the new version's pack). The key adds
+// when the version was published: a building deleted and created again
+// starts its versions at 1 again.
+const packCache = new Map();
+const MAX_CACHED_PACKS = 30;
+
+/** Test hook: forget cached packs. */
+export const clearPackCache = () => packCache.clear();
+
+/** The version's visitor pack as { building, floors }, or null when it has none. */
+const readVersionPack = async (buildingId, version, publishedAt = '') => {
+  const id = packDocId(buildingId, version);
+  const key = `${id}|${publishedAt}`;
+  if (!packCache.has(key)) {
+    const pending = getDoc(doc(db, PACKS_COLLECTION, id))
+      .then((snap) => (snap.exists() ? readPackDoc(snap.data(), buildingId, version) : null));
+    packCache.set(key, pending);
+    if (packCache.size > MAX_CACHED_PACKS) packCache.delete(packCache.keys().next().value);
+  }
+  try {
+    const pack = await packCache.get(key);
+    if (!pack) packCache.delete(key);
+    return pack;
+  } catch (error) {
+    packCache.delete(key);
+    throw error;
+  }
+};
+
+/** A version's pack document, or null when it cannot be built (never blocks publishing). */
+const safePackDoc = async (input) => {
+  try {
+    return await buildPackDoc(input);
+  } catch (error) {
+    // eslint-disable-next-line no-console
+    console.warn('[PathGrid] Visitor pack could not be built; visitors will load the version documents.', error);
+    return null;
+  }
+};
+
 /**
  * A published version as visitors see it: { building, floors }, or null
- * when the version documents are missing.
+ * when the version documents are missing. Reads the version's visitor pack
+ * (one document) when there is a usable one, else the version documents.
+ * `publishedAt` (the building's published_at) keys the session pack cache.
  */
-export async function loadPublishedVersion(buildingId, version) {
+export async function loadPublishedVersion(buildingId, version, publishedAt = '') {
+  try {
+    const pack = await readVersionPack(buildingId, version, publishedAt);
+    if (pack) {
+      return {
+        building: pack.building,
+        floors: pack.floors
+          .map((floor) => normalizeFloor(versionFloorDocId(buildingId, version, floor.floor_number), floor))
+          .sort((a, b) => a.floor_number - b.floor_number),
+      };
+    }
+  } catch (error) {
+    // eslint-disable-next-line no-console
+    console.warn(`[PathGrid] Visitor pack for "${buildingId}" v${version} is unusable; reading the version documents.`, error);
+  }
   const metaSnap = await getDoc(doc(db, VERSIONS_COLLECTION, versionDocId(buildingId, version)));
   if (!metaSnap.exists()) return null;
   const meta = metaSnap.data();
@@ -666,6 +736,11 @@ export const publishBuilding = async (buildingId, { note = '', publishedBy = '' 
       doc(firestore, VERSION_FLOORS_COLLECTION, versionFloorDocId(buildingId, version, floor.floor_number)),
       floor,
     ));
+    // The same version as one document, so visitors load it with one read.
+    const pack = await safePackDoc({
+      buildingId, version, building: docs.version.building, floors: docs.floors, createdAt: now,
+    });
+    if (pack) transaction.set(doc(firestore, PACKS_COLLECTION, packDocId(buildingId, version)), pack);
     transaction.update(bRef, {
       published_version: version,
       latest_version: version,
@@ -679,8 +754,29 @@ export const publishBuilding = async (buildingId, { note = '', publishedBy = '' 
       target: buildingId,
       summary: `Published version ${version}${docs.version.note ? `: ${docs.version.note}` : ''}`,
     });
-    return { version, floors: docs.floors.length };
+    return { version, floors: docs.floors.length, packed: Boolean(pack) };
   });
+};
+
+/**
+ * Best effort: gives a version published before visitor packs existed its
+ * pack. Packs are create-only, so an existing one is left alone.
+ */
+const ensureVersionPack = async (firestore, buildingId, version, published, createdAt) => {
+  try {
+    const ref = doc(firestore, PACKS_COLLECTION, packDocId(buildingId, version));
+    if ((await getDoc(ref)).exists()) return;
+    const { version: meta, floors } = buildVersion({
+      building: published.building, floors: published.floors, version, publishedAt: createdAt,
+    });
+    const pack = await safePackDoc({
+      buildingId, version, building: meta.building, floors, createdAt,
+    });
+    if (pack) await setDoc(ref, pack);
+  } catch (error) {
+    // eslint-disable-next-line no-console
+    console.warn(`[PathGrid] Could not add a visitor pack for "${buildingId}" v${version}.`, error);
+  }
 };
 
 /**
@@ -716,6 +812,7 @@ export const restoreBuildingVersion = async (buildingId, version, { restoredBy =
   });
   logActivity(batch, firestore, { action: 'building.restore', target: buildingId, summary: `Restored version ${version}` });
   await batch.commit();
+  await ensureVersionPack(firestore, buildingId, version, published, now);
   return { version, floors: published.floors.length };
 };
 
@@ -804,8 +901,8 @@ export const deleteBuilding = async (buildingId) => {
   logActivity(batch, firestore, { action: 'building.delete', target: buildingId, summary: `Deleted the building and its ${floorSnap.size} floor${floorSnap.size === 1 ? '' : 's'}` });
   await batch.commit();
 
-  // Published versions go too (there can be more than one batch holds).
-  const versionDocs = (await Promise.all([VERSIONS_COLLECTION, VERSION_FLOORS_COLLECTION]
+  // Published versions and their packs go too (there can be more than one batch holds).
+  const versionDocs = (await Promise.all([VERSIONS_COLLECTION, VERSION_FLOORS_COLLECTION, PACKS_COLLECTION]
     .map((name) => getDocs(query(collection(firestore, name), where('building_id', '==', buildingId))))))
     .flatMap((snapshot) => snapshot.docs);
   for (let i = 0; i < versionDocs.length; i += 450) {

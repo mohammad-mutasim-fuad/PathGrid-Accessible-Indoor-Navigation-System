@@ -1,5 +1,5 @@
 # Checks every pull request and every push to main:
-#   app   - Jest tests, ESLint and the production build
+#   app   - Jest tests, ESLint, the production build and its speed budget
 #   rules - Firestore security rules tests in the emulator
 # Both must pass before a pull request is merged.
 name: CI
@@ -41,6 +41,8 @@ jobs:
         run: npx eslint src --ext .js,.jsx --max-warnings 0
       - name: Production build
         run: npm run build
+      - name: Speed budget
+        run: npm run check:size
 
   rules:
     name: Firestore rules tests

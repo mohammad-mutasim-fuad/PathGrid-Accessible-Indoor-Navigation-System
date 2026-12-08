@@ -224,6 +224,25 @@ service cloud.firestore {
         && isValidTopology(data.graph_topology);
     }
 
+    // Visitor packs (src/services/visitorPack.js): a published version as one
+    // compressed document. Immutable like versions, and only created next to
+    // the version it copies.
+    function isValidPack(packId) {
+      let data = request.resource.data;
+      return data.keys().hasOnly([
+          'building_id', 'version', 'format', 'encoding', 'data', 'floor_count', 'created_at'
+        ])
+        && data.building_id is string
+        && data.version is int && data.version >= 1
+        && packId == data.building_id + '__v' + string(data.version)
+        && existsAfter(/databases/$(database)/documents/building_versions/$(packId))
+        && data.format is int && data.format >= 1 && data.format <= 100
+        && data.encoding in ['gzip-base64', 'json']
+        && data.data is string && data.data.size() <= 1000000
+        && data.floor_count is int && data.floor_count >= 0 && data.floor_count <= 200
+        && data.created_at is string && data.created_at.size() <= 40;
+    }
+
     // Campuses (see src/services/campusService.js): buildings + connections.
     // Connection contents are validated by the client; the rules bound sizes.
     function isValidCampus(campusId) {
@@ -309,6 +328,13 @@ service cloud.firestore {
     match /building_version_floors/{docId} {
       allow read: if true;
       allow create: if isValidVersionFloor(docId) && canEditBuildingAfter(request.resource.data.building_id);
+      allow update: if false;
+      allow delete: if isSuperAdmin();
+    }
+
+    match /building_packs/{packId} {
+      allow read: if true;
+      allow create: if isValidPack(packId) && canEditBuildingAfter(request.resource.data.building_id);
       allow update: if false;
       allow delete: if isSuperAdmin();
     }
