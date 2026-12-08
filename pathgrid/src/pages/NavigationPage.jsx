@@ -647,6 +647,7 @@ export default function NavigationPage() {
                 onWheelchairModeChange={handleWheelchairModeChange}
                 onFindRoute={handleFindRoute}
                 route={route}
+                steps={navSteps}
                 routeFloorCount={new Set(routeLevels
                   .filter((level) => level.buildingId !== SITE_ID)
                   .map((level) => `${level.buildingId}#${level.floor}`)).size}
