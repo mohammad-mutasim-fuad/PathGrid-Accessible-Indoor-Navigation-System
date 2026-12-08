@@ -63,6 +63,8 @@ A building that has never been published is shown to visitors as it is edited, w
 
 **Fast loading:** publishing also saves the whole version as one compressed *visitor pack* (`building_packs/{building}__v{n}`), so a visitor's phone loads a building with one read instead of one per floor, and a campus loads all its buildings side by side. Packs never change after they are written, so they cannot go out of date. Buildings published before packs existed still work (visitors read the version documents); publish again, or restore the current version, to give them a pack.
 
+**Use without internet:** visitors can choose **Save for offline use** at the bottom of the route planner. The whole campus (every building's published map, its floor plan images and the outdoor site map; or just the building when it is in no campus) is stored on the phone in IndexedDB (`pathgrid-offline`), read through the visitor packs above. Whenever the phone is offline, or Firestore cannot answer, the map opens from that saved copy, and temporary closures saved with it still start and end on time. While online, a saved copy that no longer matches the live map (new version, closures, campus changes) updates itself automatically. **Remove saved map** frees the space again.
+
 ## Closures and notices
 
 The Dashboard's **Closures & notices** card closes an elevator or a corridor for a while, or shows visitors a notice about a place or the whole building (for example "Library closed today for an event").

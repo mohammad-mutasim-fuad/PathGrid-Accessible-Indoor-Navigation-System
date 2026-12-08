@@ -5,7 +5,7 @@ import useOnlineStatus from '../hooks/useOnlineStatus';
 export const RECONNECTED_MESSAGE_MS = 4000;
 
 const OFFLINE_MESSAGES = {
-  public: "You're offline. Maps you've already opened still work, and routes are calculated on your device.",
+  public: "You're offline. Saved maps and maps you've already opened still work, and routes are calculated on your device.",
   admin: "You're offline. Changes can't be saved until your connection returns.",
 };
 
