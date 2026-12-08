@@ -89,7 +89,7 @@ describe('Public navigation view (/)', () => {
 
     userEvent.selectOptions(destination, within(destination).getByRole('option', { name: 'Seminar Room 301' }));
     userEvent.click(screen.getByRole('button', { name: 'Find Route' }));
-    expect(await screen.findByText('Take Elevator 1 (Central) to floor 2')).toBeInTheDocument();
+    expect(await screen.findByText('Take Elevator 1 (Central) to floor 3')).toBeInTheDocument();
     expect(screen.queryByText(/Staircase/)).not.toBeInTheDocument();
 
     userEvent.selectOptions(
@@ -107,10 +107,10 @@ describe('Public navigation view (/)', () => {
 
     userEvent.selectOptions(destination, within(destination).getByRole('option', { name: 'Seminar Room 301' }));
     userEvent.click(screen.getByRole('button', { name: 'Find Route' }));
-    expect(await screen.findByText('Take Staircase A (West) to floor 2')).toBeInTheDocument();
+    expect(await screen.findByText('Take Staircase A (West) to floor 3')).toBeInTheDocument();
 
     userEvent.click(screen.getByRole('switch', { name: 'Wheelchair accessible route' }));
-    expect(await screen.findByText('Take Elevator 1 (Central) to floor 2')).toBeInTheDocument();
+    expect(await screen.findByText('Take Elevator 1 (Central) to floor 3')).toBeInTheDocument();
     expect(screen.queryByText(/Take Staircase/)).not.toBeInTheDocument();
   });
 });

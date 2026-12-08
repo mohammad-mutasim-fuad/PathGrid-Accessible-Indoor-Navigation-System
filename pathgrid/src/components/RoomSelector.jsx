@@ -215,6 +215,8 @@ function DirectionsList({ steps, onStepSelect }) {
  * @param {(value: boolean) => void} props.onWheelchairModeChange
  * @param {() => void} props.onFindRoute
  * @param {object|null} props.route - result of findShortestPath() when found
+ * @param {object[]} [props.steps] - the route as visitors follow it (navigationSteps.buildNavigationSteps:
+ *   straight walks merged into one step); defaults to the route's raw per-segment directions
  * @param {number} [props.routeFloorCount]
  * @param {string} [props.routeError] - user-facing failure message
  * @param {(step: object) => void} [props.onStepSelect]
@@ -246,6 +248,7 @@ export default function RoomSelector({
   onPreferencesChange,
   onFindRoute,
   route = null,
+  steps = null,
   onStartNavigation,
   focusStartNavigation = false,
   onStartNavigationFocused,
@@ -266,6 +269,7 @@ export default function RoomSelector({
   const [searchParams] = useSearchParams();
   const [isExpanded, setIsExpanded] = useState(true);
   const [showDirections, setShowDirections] = useState(false);
+  const listSteps = steps ?? route?.directions ?? [];
   const [qrNotice, setQrNotice] = useState('');
   const appliedQrRef = useRef(false);
   const startNavigationRef = useRef(null);
@@ -504,7 +508,7 @@ export default function RoomSelector({
         {route && (
           <div className="mt-4">
             <p role="status" className="text-sm text-slate-800">
-              {`Route found: ${formatDistance(route.totalDistance)}, ${route.directions.length - 1} steps`}
+              {`Route found: ${formatDistance(route.totalDistance)}, ${listSteps.length - 1} steps`}
               {isWheelchairMode ? ', step-free.' : '.'}
             </p>
             {onStartNavigation && (
@@ -531,7 +535,7 @@ export default function RoomSelector({
                 : <ChevronDown aria-hidden="true" className="h-5 w-5" />}
             </button>
             <div id={directionsId} hidden={!showDirections}>
-              <DirectionsList steps={route.directions} onStepSelect={onStepSelect} />
+              <DirectionsList steps={listSteps} onStepSelect={onStepSelect} />
             </div>
           </div>
         )}
